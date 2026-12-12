@@ -414,11 +414,11 @@ def limiting_param_label(rowvals):
 
 
 # For the "fossil fuel burning system" breakdown: a home has one if its
-# furnace, its primary water heater, or either of its supplementary
-# heating/fireplace slots runs on a combustible fossil fuel. Wood-burning
-# fireplaces/stoves (a common SUPPHTGFUEL value) don't count - wood isn't a
-# fossil fuel.
-FOSSIL_FUEL_FIELDS = ['FURNACEFUEL', 'PDHWFUEL', 'SUPPHTGFUEL1', 'SUPPHTGFUEL2']
+# furnace, its primary or secondary water heater, or either of its
+# supplementary heating/fireplace slots runs on a combustible fossil fuel.
+# Wood-burning fireplaces/stoves (a common SUPPHTGFUEL value) don't count -
+# wood isn't a fossil fuel.
+FOSSIL_FUEL_FIELDS = ['FURNACEFUEL', 'PDHWFUEL', 'SDHWFUEL', 'SUPPHTGFUEL1', 'SUPPHTGFUEL2']
 FOSSIL_FUELS = {'natural gas', 'propane', 'oil'}
 FOSSIL_FUEL_PRESENT_LABEL = 'Fossil fuel present'
 FOSSIL_FUEL_ABSENT_LABEL = 'No fossil fuel'
@@ -497,7 +497,7 @@ def main():
     name_to_letter = {v: k for k, v in header.items() if v}
 
     all_names = [CITY_FIELD, PCODE_FIELD, 'GHGs', YEAR_FIELD, ENTRY_DATE_FIELD, HOUSE_TYPE_FIELD, MURB_FIELD, CLIMATE_ZONE_FIELD, FLOOR_AREA_FALLBACK_FIELD] + \
-        list(NUMERIC_FIELDS) + list(CATEGORY_FIELDS) + ['FURNACEFUEL', 'SUPPHTGFUEL1', 'SUPPHTGFUEL2']
+        list(NUMERIC_FIELDS) + list(CATEGORY_FIELDS) + ['FURNACEFUEL', 'SDHWFUEL', 'SUPPHTGFUEL1', 'SUPPHTGFUEL2']
     missing = [n for n in all_names if n not in name_to_letter]
     if missing:
         raise SystemExit(f'Columns not found in header: {missing}')
