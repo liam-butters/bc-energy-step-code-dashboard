@@ -457,8 +457,25 @@ def collect_median_values(rowvals):
     return out
 
 
-def main():
-    wb_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_WORKBOOK
+def load_workbook_rows(wb_path):
+    """
+    Opens the workbook and yields (rowvals, derived) for every row in the
+    Conditioned Data sheet that has at least one wanted value.
+
+    This is the one place that streams the sheet and applies the per-row
+    normalization (FSA/city lookup and its spelling fixes, year parsing,
+    house type, MURB, climate zone, step achieved) - every consumer (the
+    JSON cube builder in main() below, and build_sqlite.py) shares it, so
+    there's exactly one copy of this normalization to keep correct.
+
+    rowvals: the raw column values for this row, keyed by field name (only
+    the fields in all_names below are read from the sheet at all).
+    derived: city, region (possibly UNMAPPED_LABEL - see regions.py),
+    year_built, year_entry (both possibly None), house_type, is_murb,
+    climate_zone, step_achieved. A row with an unmapped city is still
+    yielded (rather than skipped here) so callers can decide how to handle
+    it themselves - main() below excludes it from data.json.
+    """
     print(f'Reading {wb_path.name} ...')
     z = zipfile.ZipFile(wb_path)
 
@@ -503,6 +520,56 @@ def main():
         raise SystemExit(f'Columns not found in header: {missing}')
     wanted_letters = {name_to_letter[n] for n in all_names}
     letter_to_name = {name_to_letter[n]: n for n in all_names}
+
+    print('Streaming data rows (this can take a minute or two) ...')
+    with z.open(sheet_part) as f:
+        for _, elem in ET.iterparse(f, events=('end',)):
+            if elem.tag != NS + 'row':
+                continue
+            r = int(elem.get('r'))
+            if r == 1:
+                elem.clear()
+                continue
+            rowvals = {}
+            for c in elem.iter(NS + 'c'):
+                letter = col_letters(c.get('r'))
+                if letter not in wanted_letters:
+                    continue
+                v = c.find(NS + 'v')
+                val = v.text if v is not None else None
+                if c.get('t') == 's' and val is not None:
+                    val = ss[int(val)]
+                rowvals[letter_to_name[letter]] = val
+            elem.clear()
+
+            if not rowvals:
+                continue
+
+            city = city_from_fsa(rowvals.get(PCODE_FIELD)) or normalize_city(rowvals.get(CITY_FIELD))
+            year_built = normalize_year(rowvals.get(YEAR_FIELD))
+            year_entry = entry_date_to_year(rowvals.get(ENTRY_DATE_FIELD))
+            region = CITY_TO_REGION.get(city, UNMAPPED_LABEL)
+            # "Rdek" alone (the city field just says "RDEK", with no actual
+            # place name) isn't a municipality - display it as Unknown, but
+            # only after the region lookup above, which still needs "Rdek"
+            # to resolve to East Kootenay.
+            if city == 'Rdek':
+                city = 'Unknown'
+            derived = {
+                'city': city,
+                'region': region,
+                'year_built': year_built,
+                'year_entry': year_entry,
+                'house_type': normalize_house_type(rowvals.get(HOUSE_TYPE_FIELD)),
+                'is_murb': is_murb(rowvals.get(MURB_FIELD)),
+                'climate_zone': normalize_climate_zone(rowvals.get(CLIMATE_ZONE_FIELD)),
+                'step_achieved': normalize_step_achieved(rowvals.get(STEP_ACHIEVED_FIELD)),
+            }
+            yield rowvals, derived
+
+
+def main():
+    wb_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_WORKBOOK
 
     def new_cube():
         return defaultdict(lambda: {
@@ -582,82 +649,53 @@ def main():
             if cool_load:
                 add_metric(cell, 'design_cool_load_per_area', cool_load / area)
 
-    print('Streaming data rows (this can take a minute or two) ...')
-    with z.open(sheet_part) as f:
-        for _, elem in ET.iterparse(f, events=('end',)):
-            if elem.tag != NS + 'row':
-                continue
-            r = int(elem.get('r'))
-            if r == 1:
-                elem.clear()
-                continue
-            rowvals = {}
-            for c in elem.iter(NS + 'c'):
-                letter = col_letters(c.get('r'))
-                if letter not in wanted_letters:
-                    continue
-                v = c.find(NS + 'v')
-                val = v.text if v is not None else None
-                if c.get('t') == 's' and val is not None:
-                    val = ss[int(val)]
-                rowvals[letter_to_name[letter]] = val
-            elem.clear()
+    for rowvals, derived in load_workbook_rows(wb_path):
+        city = derived['city']
+        region = derived['region']
+        if region == UNMAPPED_LABEL:
+            excluded_unmapped[city] += 1
+            continue
+        total_rows += 1
 
-            if not rowvals:
-                continue
+        year_built = derived['year_built']
+        year_entry = derived['year_entry']
+        year_keys = {
+            'built': year_built if year_built is not None else 'Unknown',
+            'entry': year_entry if year_entry is not None else 'Unknown',
+        }
+        house_type = derived['house_type']
+        murb = derived['is_murb']
+        climate_zone = derived['climate_zone']
+        step_achieved = derived['step_achieved']
 
-            city = city_from_fsa(rowvals.get(PCODE_FIELD)) or normalize_city(rowvals.get(CITY_FIELD))
-            year_built = normalize_year(rowvals.get(YEAR_FIELD))
-            year_entry = entry_date_to_year(rowvals.get(ENTRY_DATE_FIELD))
-            year_keys = {
-                'built': year_built if year_built is not None else 'Unknown',
-                'entry': year_entry if year_entry is not None else 'Unknown',
-            }
-            region = CITY_TO_REGION.get(city, UNMAPPED_LABEL)
-            # "Rdek" alone (the city field just says "RDEK", with no actual
-            # place name) isn't a municipality - display it as Unknown, but
-            # only after the region lookup above, which still needs "Rdek"
-            # to resolve to East Kootenay.
-            if city == 'Rdek':
-                city = 'Unknown'
-            house_type = normalize_house_type(rowvals.get(HOUSE_TYPE_FIELD))
-            murb = is_murb(rowvals.get(MURB_FIELD))
-            climate_zone = normalize_climate_zone(rowvals.get(CLIMATE_ZONE_FIELD))
-            step_achieved = normalize_step_achieved(rowvals.get(STEP_ACHIEVED_FIELD))
+        city_counts[city] += 1
+        region_counts[region] += 1
+        house_type_counts[house_type] += 1
+        murb_counts['MURB' if murb else 'Non-MURB'] += 1
+        climate_zone_counts[climate_zone] += 1
+        step_achieved_counts[step_achieved] += 1
 
-            if region == UNMAPPED_LABEL:
-                excluded_unmapped[city] += 1
-                continue
-            total_rows += 1
+        median_values = collect_median_values(rowvals) if city in MEDIAN_EXPORT_CITIES else None
 
-            city_counts[city] += 1
-            region_counts[region] += 1
-            house_type_counts[house_type] += 1
-            murb_counts['MURB' if murb else 'Non-MURB'] += 1
-            climate_zone_counts[climate_zone] += 1
-            step_achieved_counts[step_achieved] += 1
+        for mode in YEAR_MODES:
+            year_key = year_keys[mode]
+            year_counts[mode][year_key] += 1
+            cell = cubes[mode][(city, year_key, house_type, murb, climate_zone, step_achieved)]
+            cell['region'] = region
+            cell['house_type'] = house_type
+            cell['is_murb'] = murb
+            cell['climate_zone'] = climate_zone
+            cell['step_achieved'] = step_achieved
+            apply_row(cell, rowvals)
+            if median_values:
+                bucket = median_raw[mode][(city, year_key)]
+                for key, v in median_values.items():
+                    bucket[key].append(v)
+                if city in LINKED_HOME_EXPORT_CITIES:
+                    linked_homes_raw[mode][(city, year_key)].append(median_values)
 
-            median_values = collect_median_values(rowvals) if city in MEDIAN_EXPORT_CITIES else None
-
-            for mode in YEAR_MODES:
-                year_key = year_keys[mode]
-                year_counts[mode][year_key] += 1
-                cell = cubes[mode][(city, year_key, house_type, murb, climate_zone, step_achieved)]
-                cell['region'] = region
-                cell['house_type'] = house_type
-                cell['is_murb'] = murb
-                cell['climate_zone'] = climate_zone
-                cell['step_achieved'] = step_achieved
-                apply_row(cell, rowvals)
-                if median_values:
-                    bucket = median_raw[mode][(city, year_key)]
-                    for key, v in median_values.items():
-                        bucket[key].append(v)
-                    if city in LINKED_HOME_EXPORT_CITIES:
-                        linked_homes_raw[mode][(city, year_key)].append(median_values)
-
-            if total_rows % 20000 == 0:
-                print(f'  ... {total_rows} rows')
+        if total_rows % 20000 == 0:
+            print(f'  ... {total_rows} rows')
 
     print(f'Done: {total_rows} rows, ' + ', '.join(f'{len(cubes[m])} {m} cells' for m in YEAR_MODES))
 
