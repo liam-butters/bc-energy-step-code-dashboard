@@ -46,16 +46,52 @@ DB_PATH = Path(__file__).parent / 'national.db'
 ANALYSIS_DIR = Path(__file__).parent.parent
 BC_HDD_PATH = ANALYSIS_DIR / 'HDDs for H2K Weather Locations' / 'HDDs for H2K Weather Locations.xlsx'
 F280_PATH = ANALYSIS_DIR / 'HDDs for H2K Weather Locations' / 'F280 Weather Locations.xlsx'
+HOT2000_PATH = Path(__file__).parent / 'hot2000_climate_stations.json'
 MEUI_HELPER_PATH = ANALYSIS_DIR / 'MEUI Helper String Table' / 'MEUI Helper String Table.xlsx'
 GAP_REPORT_PATH = Path(__file__).parent / 'unmatched_weather_locations.csv'
 
 PROV_ALIAS = {'YK': 'YT', 'NF': 'NL'}
 
+# A few HOT2000 WEATHERLOC values that don't resolve via name/province matching
+# even against the authoritative station table below - worked out by hand from
+# NRCan's HOT2000 Climate Map (the actual station list) and Google Maps, per
+# Liam's instruction. "LA GRANDE RIVIERE" has no HOT2000 station of its own -
+# KUUJJUARAPIK is the nearest one in the table (~167km away; this one is a
+# genuine approximation, not an exact match - doesn't need to be perfect, only
+# 25 homes affected). "MIRABEL" and "POSTE DE LA BALEINE"/"GASPE" are exact
+# matches to stations under a different (but unambiguous) name.
+NAME_OVERRIDES = {
+    'MIRABEL': 'MONTREAL MIRABEL INTL',
+    'POSTE DE LA BALEINE': 'KUUJJUARAPIK',
+    'LA GRANDE RIVIERE': 'KUUJJUARAPIK',
+    'GASPA': 'GASPE',  # "GASPÉ" double-mojibake-encoded as "GASPÃ " in some rows
+    # Remaining handful of rows where WEATHERLOC itself is double-mojibake-
+    # encoded (a UTF-8 accented byte sequence re-decoded as Latin-1 produces a
+    # literal "Ã" + stray byte) rather than a real accented character - NFKD
+    # in norm() can't repair this, since there's no actual composed character
+    # to decompose. All are duplicates of stations already resolved correctly
+    # under their clean spelling elsewhere.
+    'QUA BEC INTL': 'QUEBEC INTL',
+    'MONTRA AL INTL': 'MONTREAL INTL',
+    'MONTRA AL MIRABEL INTL': 'MONTREAL MIRABEL INTL',
+    'JONQUIA RE': 'JONQUIERE',
+    'POINTE AU PA RE': 'POINTE AU PERE',
+    'LA POCATIA RE': 'LA POCATIERE',
+    'A LES DE LA MADELEINE': 'ILES DE LA MADELEINE',
+    'SEPT A LES': 'SEPT ILES',
+    'QU������BEC INTL': 'QUEBEC INTL',
+}
+
 
 def norm(s):
     s = unicodedata.normalize('NFKD', s or '')
     s = ''.join(c for c in s if not unicodedata.combining(c))
-    return s.upper().strip()
+    # Hyphen vs space is inconsistent across sources (WEATHERLOC's "VAL D'OR"
+    # vs HOT2000's "VAL-D'OR") - folding both to a space is strictly more
+    # permissive (applied uniformly, so anything equal before stays equal)
+    # and resolves this class of near-miss outright.
+    s = s.replace('-', ' ')
+    return re.sub(r'\s+', ' ', s).upper().strip()
 
 
 def load_hdd_lookups():
@@ -81,7 +117,29 @@ def load_hdd_lookups():
             by_prov.setdefault(p, []).append((base, r[3]))
             all_entries.append((base, r[3]))
 
-    return bc_lookup, by_prov, all_entries
+    # NRCan's own authoritative HOT2000 Climate Map station table (one station
+    # per climate zone, matched exactly to how HOT2000 itself writes WEATHERLOC
+    # values) - pulled from its ArcGIS REST service
+    # (maps-cartes.services.geo.ca/.../Carte_climatique_HOT2000_Climate_Map_EN),
+    # found via the two map links Liam gave for correlating gaps. Far more
+    # complete than the F280 table above (403 stations incl. many not in F280
+    # at all, e.g. MCTAVISH, SHEARWATER, COP UPPER), so exact name matches
+    # against it resolve the bulk of what F280's fuzzy substring match above
+    # missed. Kept as a separate, later-checked table rather than merged into
+    # by_prov/all_entries so none of the already-verified F280/BC matches can
+    # change.
+    import json as _json
+
+    hot2000_exact = {}
+    hot2000_any_prov = {}
+    with open(HOT2000_PATH, encoding='utf-8') as f:
+        for s in _json.load(f):
+            key = norm(re.sub(r'\s+', ' ', s['name']))
+            p = norm(s['province'])
+            hot2000_exact[(key, p)] = s['hdd']
+            hot2000_any_prov.setdefault(key, s['hdd'])
+
+    return bc_lookup, by_prov, all_entries, hot2000_exact, hot2000_any_prov
 
 
 def find_hdd_match(city, candidates):
@@ -91,11 +149,24 @@ def find_hdd_match(city, candidates):
     return None
 
 
-def resolve_hdd(weatherloc, province, bc_lookup, by_prov, all_entries):
+def resolve_hdd(weatherloc, province, bc_lookup, by_prov, all_entries, hot2000_exact, hot2000_any_prov):
     if not weatherloc or ',' not in weatherloc:
         return None, 'unmatched'
     city = norm(weatherloc.split(',')[0])
     prov_u = PROV_ALIAS.get(norm(province), norm(province))
+
+    if city in NAME_OVERRIDES:
+        # These are hand-resolved via the exact HOT2000 station table (see
+        # NAME_OVERRIDES above) - go straight there rather than through the
+        # F280 substring match below, which would otherwise short-circuit
+        # on an unrelated but substring-matching F280 entry (e.g. MIRABEL's
+        # override "MONTREAL MIRABEL INTL" contains "MONTREAL", which F280
+        # has as its own, wrong, lower-HDD station).
+        target = NAME_OVERRIDES[city]
+        if (target, prov_u) in hot2000_exact:
+            return hot2000_exact[(target, prov_u)], 'hot2000_override'
+        if target in hot2000_any_prov:
+            return hot2000_any_prov[target], 'hot2000_override'
 
     if prov_u == 'BC' and city in bc_lookup:
         return bc_lookup[city], 'bc_table'
@@ -107,6 +178,16 @@ def resolve_hdd(weatherloc, province, bc_lookup, by_prov, all_entries):
     hdd = find_hdd_match(city, all_entries)
     if hdd is not None:
         return hdd, 'f280_cross_province'
+
+    if (city, prov_u) in hot2000_exact:
+        return hot2000_exact[(city, prov_u)], 'hot2000_table'
+
+    # Catches WEATHERLOC rows whose province is itself mangled/mislabeled
+    # (e.g. "AMQUI,NEW BRUNSWICK" for a station that's actually in Quebec,
+    # or literal encoding corruption of the province name) - the HOT2000
+    # station name alone is specific enough to trust across provinces.
+    if city in hot2000_any_prov:
+        return hot2000_any_prov[city], 'hot2000_any_province'
 
     return None, 'unmatched'
 
@@ -537,7 +618,7 @@ RAW_INPUT_COLUMNS = [
 
 def main():
     print('Loading HDD and MEUI lookup tables...')
-    bc_lookup, by_prov, all_entries = load_hdd_lookups()
+    bc_lookup, by_prov, all_entries, hot2000_exact, hot2000_any_prov = load_hdd_lookups()
     meui_helper = load_meui_helper_table()
 
     conn = sqlite3.connect(DB_PATH)
@@ -567,7 +648,7 @@ def main():
         province = rowdict['PROVINCE']
         cache_key = (weatherloc, province)
         if cache_key not in hdd_cache:
-            hdd_cache[cache_key] = resolve_hdd(weatherloc, province, bc_lookup, by_prov, all_entries)
+            hdd_cache[cache_key] = resolve_hdd(weatherloc, province, bc_lookup, by_prov, all_entries, hot2000_exact, hot2000_any_prov)
         hdd, source = hdd_cache[cache_key]
         climate_zone = climate_zone_from_hdd(hdd)
         if source == 'unmatched':

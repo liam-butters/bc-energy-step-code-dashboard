@@ -1,0 +1,2017 @@
+[
+ {
+  "name": "ESQUIMALT HARBOUR",
+  "province": "BC",
+  "hdd": 2900
+ },
+ {
+  "name": "MALAHAT",
+  "province": "BC",
+  "hdd": 3144
+ },
+ {
+  "name": "SHERINGHAM POINT",
+  "province": "BC",
+  "hdd": 2942
+ },
+ {
+  "name": "VICTORIA UNIVERSITY",
+  "province": "BC",
+  "hdd": 2674
+ },
+ {
+  "name": "VICTORIA GONZALES",
+  "province": "BC",
+  "hdd": 2763
+ },
+ {
+  "name": "VICTORIA INTL",
+  "province": "BC",
+  "hdd": 2858
+ },
+ {
+  "name": "COMOX",
+  "province": "BC",
+  "hdd": 2939
+ },
+ {
+  "name": "ENTRANCE ISLAND",
+  "province": "BC",
+  "hdd": 2572
+ },
+ {
+  "name": "PORT HARDY",
+  "province": "BC",
+  "hdd": 3451
+ },
+ {
+  "name": "SISTERS ISLAND",
+  "province": "BC",
+  "hdd": 2568
+ },
+ {
+  "name": "ESTEVAN POINT",
+  "province": "BC",
+  "hdd": 3054
+ },
+ {
+  "name": "SARTINE ISLAND",
+  "province": "BC",
+  "hdd": 3379
+ },
+ {
+  "name": "HOWE SOUND - PAM ROCKS",
+  "province": "BC",
+  "hdd": 2627
+ },
+ {
+  "name": "SQUAMISH AIRPORT",
+  "province": "BC",
+  "hdd": 3172
+ },
+ {
+  "name": "CAPE ST JAMES",
+  "province": "BC",
+  "hdd": 3286
+ },
+ {
+  "name": "KINDAKUN ROCKS",
+  "province": "BC",
+  "hdd": 3364
+ },
+ {
+  "name": "ROSE SPIT",
+  "province": "BC",
+  "hdd": 3571
+ },
+ {
+  "name": "SANDSPIT",
+  "province": "BC",
+  "hdd": 3391
+ },
+ {
+  "name": "BONILLA ISLAND",
+  "province": "BC",
+  "hdd": 3454
+ },
+ {
+  "name": "CATHEDRAL POINT",
+  "province": "BC",
+  "hdd": 3413
+ },
+ {
+  "name": "CUMSHEWA ISLAND",
+  "province": "BC",
+  "hdd": 3336
+ },
+ {
+  "name": "GREY ISLET",
+  "province": "BC",
+  "hdd": 3542
+ },
+ {
+  "name": "HERBERT ISLAND",
+  "province": "BC",
+  "hdd": 3307
+ },
+ {
+  "name": "PRINCE RUPERT",
+  "province": "BC",
+  "hdd": 3684
+ },
+ {
+  "name": "TERRACE",
+  "province": "BC",
+  "hdd": 4205
+ },
+ {
+  "name": "SMITHERS",
+  "province": "BC",
+  "hdd": 4975
+ },
+ {
+  "name": "PEMBERTON AIRPORT",
+  "province": "BC",
+  "hdd": 3624
+ },
+ {
+  "name": "PUNTZI MOUNTAIN",
+  "province": "BC",
+  "hdd": 5572
+ },
+ {
+  "name": "BURNS LAKE",
+  "province": "BC",
+  "hdd": 5701
+ },
+ {
+  "name": "PRINCE GEORGE",
+  "province": "BC",
+  "hdd": 4965
+ },
+ {
+  "name": "QUESNEL",
+  "province": "BC",
+  "hdd": 4586
+ },
+ {
+  "name": "WILLIAMS LAKE",
+  "province": "BC",
+  "hdd": 4869
+ },
+ {
+  "name": "ABBOTSFORD",
+  "province": "BC",
+  "hdd": 2760
+ },
+ {
+  "name": "AGASSIZ",
+  "province": "BC",
+  "hdd": 2764
+ },
+ {
+  "name": "WHISTLER - NESTERS",
+  "province": "BC",
+  "hdd": 4178
+ },
+ {
+  "name": "PITT MEADOWS",
+  "province": "BC",
+  "hdd": 2851
+ },
+ {
+  "name": "POINT ATKINSON",
+  "province": "BC",
+  "hdd": 2365
+ },
+ {
+  "name": "VANCOUVER INTL",
+  "province": "BC",
+  "hdd": 2768
+ },
+ {
+  "name": "WEST VANCOUVER",
+  "province": "BC",
+  "hdd": 2823
+ },
+ {
+  "name": "WHITE ROCK",
+  "province": "BC",
+  "hdd": 2644
+ },
+ {
+  "name": "LILLOOET",
+  "province": "BC",
+  "hdd": 3241
+ },
+ {
+  "name": "LYTTON",
+  "province": "BC",
+  "hdd": 3147
+ },
+ {
+  "name": "KELOWNA",
+  "province": "BC",
+  "hdd": 3715
+ },
+ {
+  "name": "OSOYOOS",
+  "province": "BC",
+  "hdd": 3070
+ },
+ {
+  "name": "PENTICTON",
+  "province": "BC",
+  "hdd": 3266
+ },
+ {
+  "name": "VERNON",
+  "province": "BC",
+  "hdd": 3671
+ },
+ {
+  "name": "PRINCETON",
+  "province": "BC",
+  "hdd": 4325
+ },
+ {
+  "name": "SUMMERLAND",
+  "province": "BC",
+  "hdd": 3359
+ },
+ {
+  "name": "NAKUSP",
+  "province": "BC",
+  "hdd": 3719
+ },
+ {
+  "name": "NELSON",
+  "province": "BC",
+  "hdd": 3482
+ },
+ {
+  "name": "CRESTON CAMPBELL SCIENTIFIC",
+  "province": "BC",
+  "hdd": 3576
+ },
+ {
+  "name": "CRANBROOK",
+  "province": "BC",
+  "hdd": 4396
+ },
+ {
+  "name": "BLUE RIVER",
+  "province": "BC",
+  "hdd": 4860
+ },
+ {
+  "name": "KAMLOOPS",
+  "province": "BC",
+  "hdd": 3365
+ },
+ {
+  "name": "SALMON ARM",
+  "province": "BC",
+  "hdd": 3595
+ },
+ {
+  "name": "REVELSTOKE",
+  "province": "BC",
+  "hdd": 3919
+ },
+ {
+  "name": "YOHO PARK",
+  "province": "BC",
+  "hdd": 6427
+ },
+ {
+  "name": "DAWSON CREEK",
+  "province": "BC",
+  "hdd": 5666
+ },
+ {
+  "name": "FORT ST JOHN",
+  "province": "BC",
+  "hdd": 5680
+ },
+ {
+  "name": "MACKENZIE",
+  "province": "BC",
+  "hdd": 5387
+ },
+ {
+  "name": "CAMROSE",
+  "province": "AB",
+  "hdd": 5587
+ },
+ {
+  "name": "CORONATION CLIMATE",
+  "province": "AB",
+  "hdd": 5733
+ },
+ {
+  "name": "EDMONTON INTL",
+  "province": "AB",
+  "hdd": 5668
+ },
+ {
+  "name": "ELK ISLAND",
+  "province": "AB",
+  "hdd": 5435
+ },
+ {
+  "name": "LLOYDMINSTER",
+  "province": "AB",
+  "hdd": 5767
+ },
+ {
+  "name": "ROCKY MTN HOUSE",
+  "province": "AB",
+  "hdd": 5819
+ },
+ {
+  "name": "VEGREVILLE",
+  "province": "AB",
+  "hdd": 5716
+ },
+ {
+  "name": "ESTHER",
+  "province": "AB",
+  "hdd": 5302
+ },
+ {
+  "name": "WAINWRIGHT",
+  "province": "AB",
+  "hdd": 5474
+ },
+ {
+  "name": "DRUMHELLER EAST",
+  "province": "AB",
+  "hdd": 5031
+ },
+ {
+  "name": "LACOMBE",
+  "province": "AB",
+  "hdd": 5504
+ },
+ {
+  "name": "RED DEER REGIONAL",
+  "province": "AB",
+  "hdd": 5515
+ },
+ {
+  "name": "THREE HILLS",
+  "province": "AB",
+  "hdd": 5260
+ },
+ {
+  "name": "SUNDRE",
+  "province": "AB",
+  "hdd": 5619
+ },
+ {
+  "name": "BOW ISLAND",
+  "province": "AB",
+  "hdd": 4537
+ },
+ {
+  "name": "BROOKS",
+  "province": "AB",
+  "hdd": 4864
+ },
+ {
+  "name": "CALGARY INTL",
+  "province": "AB",
+  "hdd": 4876
+ },
+ {
+  "name": "CARDSTON",
+  "province": "AB",
+  "hdd": 4502
+ },
+ {
+  "name": "CLARESHOLM",
+  "province": "AB",
+  "hdd": 4697
+ },
+ {
+  "name": "COP UPPER",
+  "province": "AB",
+  "hdd": 4836
+ },
+ {
+  "name": "LETHBRIDGE",
+  "province": "AB",
+  "hdd": 4274
+ },
+ {
+  "name": "MEDICINE HAT",
+  "province": "AB",
+  "hdd": 4508
+ },
+ {
+  "name": "PINCHER CREEK",
+  "province": "AB",
+  "hdd": 4726
+ },
+ {
+  "name": "STAVELY",
+  "province": "AB",
+  "hdd": 4743
+ },
+ {
+  "name": "VAUXHALL",
+  "province": "AB",
+  "hdd": 4597
+ },
+ {
+  "name": "MILK RIVER",
+  "province": "AB",
+  "hdd": 4732
+ },
+ {
+  "name": "ONEFOUR",
+  "province": "AB",
+  "hdd": 4704
+ },
+ {
+  "name": "BANFF",
+  "province": "AB",
+  "hdd": 5565
+ },
+ {
+  "name": "BOW VALLEY",
+  "province": "AB",
+  "hdd": 5121
+ },
+ {
+  "name": "CROWSNEST",
+  "province": "AB",
+  "hdd": 5124
+ },
+ {
+  "name": "JASPER WARDEN",
+  "province": "AB",
+  "hdd": 5357
+ },
+ {
+  "name": "WATERTON PARK GATE",
+  "province": "AB",
+  "hdd": 4656
+ },
+ {
+  "name": "EDSON CLIMATE",
+  "province": "AB",
+  "hdd": 5567
+ },
+ {
+  "name": "FORT MCMURRAY",
+  "province": "AB",
+  "hdd": 6133
+ },
+ {
+  "name": "LAC LA BICHE CLIMATE",
+  "province": "AB",
+  "hdd": 5710
+ },
+ {
+  "name": "MILDRED LAKE",
+  "province": "AB",
+  "hdd": 5875
+ },
+ {
+  "name": "SLAVE LAKE",
+  "province": "AB",
+  "hdd": 5741
+ },
+ {
+  "name": "GRANDE PRAIRIE",
+  "province": "AB",
+  "hdd": 5717
+ },
+ {
+  "name": "PEACE RIVER",
+  "province": "AB",
+  "hdd": 5901
+ },
+ {
+  "name": "COLD LAKE",
+  "province": "AB",
+  "hdd": 5701
+ },
+ {
+  "name": "BROADVIEW",
+  "province": "SK",
+  "hdd": 5720
+ },
+ {
+  "name": "ESTEVAN",
+  "province": "SK",
+  "hdd": 5349
+ },
+ {
+  "name": "INDIAN HEAD",
+  "province": "SK",
+  "hdd": 5759
+ },
+ {
+  "name": "LAST MOUNTAIN",
+  "province": "SK",
+  "hdd": 5761
+ },
+ {
+  "name": "MOOSE JAW",
+  "province": "SK",
+  "hdd": 5242
+ },
+ {
+  "name": "REGINA INTL",
+  "province": "SK",
+  "hdd": 5597
+ },
+ {
+  "name": "WATROUS EAST",
+  "province": "SK",
+  "hdd": 5792
+ },
+ {
+  "name": "YORKTON",
+  "province": "SK",
+  "hdd": 5800
+ },
+ {
+  "name": "WYNYARD",
+  "province": "SK",
+  "hdd": 5817
+ },
+ {
+  "name": "WEYBURN",
+  "province": "SK",
+  "hdd": 5385
+ },
+ {
+  "name": "ASSINIBOIA AIRPORT",
+  "province": "SK",
+  "hdd": 5147
+ },
+ {
+  "name": "ELBOW ",
+  "province": "SK",
+  "hdd": 5431
+ },
+ {
+  "name": "LUCKY LAKE",
+  "province": "SK",
+  "hdd": 5320
+ },
+ {
+  "name": "MAPLE CREEK",
+  "province": "SK",
+  "hdd": 4716
+ },
+ {
+  "name": "SWIFT CURRENT",
+  "province": "SK",
+  "hdd": 5104
+ },
+ {
+  "name": "SWIFT CURRENT CDA",
+  "province": "SK",
+  "hdd": 5124
+ },
+ {
+  "name": "LEADER AIRPORT",
+  "province": "SK",
+  "hdd": 5157
+ },
+ {
+  "name": "CORONACH",
+  "province": "SK",
+  "hdd": 5143
+ },
+ {
+  "name": "CYPRESS HILLS PARK",
+  "province": "SK",
+  "hdd": 5204
+ },
+ {
+  "name": "EASTEND CYPRESS",
+  "province": "SK",
+  "hdd": 5233
+ },
+ {
+  "name": "ROCKGLEN",
+  "province": "SK",
+  "hdd": 5125
+ },
+ {
+  "name": "VAL MARIE SOUTHEAST",
+  "province": "SK",
+  "hdd": 5195
+ },
+ {
+  "name": "KINDERSLEY",
+  "province": "SK",
+  "hdd": 5490
+ },
+ {
+  "name": "NORTH BATTLEFORD",
+  "province": "SK",
+  "hdd": 5754
+ },
+ {
+  "name": "ROSETOWN EAST",
+  "province": "SK",
+  "hdd": 5625
+ },
+ {
+  "name": "SCOTT",
+  "province": "SK",
+  "hdd": 5824
+ },
+ {
+  "name": "MELFORT",
+  "province": "SK",
+  "hdd": 6020
+ },
+ {
+  "name": "OUTLOOK",
+  "province": "SK",
+  "hdd": 5270
+ },
+ {
+  "name": "PRINCE ALBERT",
+  "province": "SK",
+  "hdd": 6010
+ },
+ {
+  "name": "SASKATOON INTL",
+  "province": "SK",
+  "hdd": 5695
+ },
+ {
+  "name": "KEY LAKE",
+  "province": "SK",
+  "hdd": 7441
+ },
+ {
+  "name": "LA RONGE",
+  "province": "SK",
+  "hdd": 6389
+ },
+ {
+  "name": "SOUTHEND",
+  "province": "SK",
+  "hdd": 7157
+ },
+ {
+  "name": "SPIRITWOOD WEST",
+  "province": "SK",
+  "hdd": 6002
+ },
+ {
+  "name": "WASKESIU LAKE",
+  "province": "SK",
+  "hdd": 6007
+ },
+ {
+  "name": "NIPAWIN",
+  "province": "SK",
+  "hdd": 6194
+ },
+ {
+  "name": "HUDSON BAY",
+  "province": "SK",
+  "hdd": 6124
+ },
+ {
+  "name": "BRANDON",
+  "province": "MB",
+  "hdd": 5758
+ },
+ {
+  "name": "CARBERRY",
+  "province": "MB",
+  "hdd": 5716
+ },
+ {
+  "name": "PORTAGE SOUTHPORT",
+  "province": "MB",
+  "hdd": 5360
+ },
+ {
+  "name": "ROBLIN",
+  "province": "MB",
+  "hdd": 6033
+ },
+ {
+  "name": "SHOAL LAKE",
+  "province": "MB",
+  "hdd": 6006
+ },
+ {
+  "name": "WASAGAMING",
+  "province": "MB",
+  "hdd": 6294
+ },
+ {
+  "name": "MELITA",
+  "province": "MB",
+  "hdd": 5428
+ },
+ {
+  "name": "EMERSON",
+  "province": "MB",
+  "hdd": 5332
+ },
+ {
+  "name": "GRETNA",
+  "province": "MB",
+  "hdd": 5367
+ },
+ {
+  "name": "PILOT MOUND",
+  "province": "MB",
+  "hdd": 5672
+ },
+ {
+  "name": "SPRAGUE",
+  "province": "MB",
+  "hdd": 5521
+ },
+ {
+  "name": "WINNIPEG INTL",
+  "province": "MB",
+  "hdd": 5542
+ },
+ {
+  "name": "CARMAN U OF M",
+  "province": "MB",
+  "hdd": 5451
+ },
+ {
+  "name": "FISHER BRANCH",
+  "province": "MB",
+  "hdd": 5894
+ },
+ {
+  "name": "GIMLI CLIMATE",
+  "province": "MB",
+  "hdd": 5800
+ },
+ {
+  "name": "GRAND RAPIDS",
+  "province": "MB",
+  "hdd": 6594
+ },
+ {
+  "name": "VICTORIA BEACH",
+  "province": "MB",
+  "hdd": 5459
+ },
+ {
+  "name": "PINAWA",
+  "province": "MB",
+  "hdd": 5643
+ },
+ {
+  "name": "DAUPHIN",
+  "province": "MB",
+  "hdd": 5640
+ },
+ {
+  "name": "MCCREARY",
+  "province": "MB",
+  "hdd": 5473
+ },
+ {
+  "name": "OAKPOINT MARINE",
+  "province": "MB",
+  "hdd": 5748
+ },
+ {
+  "name": "SWAN RIVER",
+  "province": "MB",
+  "hdd": 5972
+ },
+ {
+  "name": "FLIN FLON",
+  "province": "MB",
+  "hdd": 6510
+ },
+ {
+  "name": "THE PAS",
+  "province": "MB",
+  "hdd": 6327
+ },
+ {
+  "name": "GILLAM",
+  "province": "MB",
+  "hdd": 7728
+ },
+ {
+  "name": "ISLAND LAKE",
+  "province": "MB",
+  "hdd": 6663
+ },
+ {
+  "name": "LYNN LAKE",
+  "province": "MB",
+  "hdd": 7506
+ },
+ {
+  "name": "NORWAY HOUSE",
+  "province": "MB",
+  "hdd": 6625
+ },
+ {
+  "name": "THOMPSON",
+  "province": "MB",
+  "hdd": 7445
+ },
+ {
+  "name": "BIG TROUT LAKE ",
+  "province": "ON",
+  "hdd": 7150
+ },
+ {
+  "name": "LANSDOWNE HOUSE",
+  "province": "ON",
+  "hdd": 6805
+ },
+ {
+  "name": "PEAWANUCK",
+  "province": "ON",
+  "hdd": 7794
+ },
+ {
+  "name": "PICKLE LAKE",
+  "province": "ON",
+  "hdd": 6353
+ },
+ {
+  "name": "ATIKOKAN",
+  "province": "ON",
+  "hdd": 5616
+ },
+ {
+  "name": "KENORA",
+  "province": "ON",
+  "hdd": 5469
+ },
+ {
+  "name": "SIOUX LOOKOUT",
+  "province": "ON",
+  "hdd": 5803
+ },
+ {
+  "name": "ARMSTRONG",
+  "province": "ON",
+  "hdd": 6462
+ },
+ {
+  "name": "GERALDTON",
+  "province": "ON",
+  "hdd": 6191
+ },
+ {
+  "name": "PUKASKWA",
+  "province": "ON",
+  "hdd": 5553
+ },
+ {
+  "name": "THUNDER BAY",
+  "province": "ON",
+  "hdd": 5405
+ },
+ {
+  "name": "UPSALA",
+  "province": "ON",
+  "hdd": 5941
+ },
+ {
+  "name": "SAULT STE MARIE",
+  "province": "ON",
+  "hdd": 4765
+ },
+ {
+  "name": "WAWA",
+  "province": "ON",
+  "hdd": 5605
+ },
+ {
+  "name": "KILLARNEY ",
+  "province": "ON",
+  "hdd": 4486
+ },
+ {
+  "name": "SUDBURY",
+  "province": "ON",
+  "hdd": 5049
+ },
+ {
+  "name": "KAPUSKASING",
+  "province": "ON",
+  "hdd": 6011
+ },
+ {
+  "name": "MOOSONEE",
+  "province": "ON",
+  "hdd": 6572
+ },
+ {
+  "name": "NAGAGAMI",
+  "province": "ON",
+  "hdd": 6217
+ },
+ {
+  "name": "TIMMINS",
+  "province": "ON",
+  "hdd": 5826
+ },
+ {
+  "name": "NORTH BAY",
+  "province": "ON",
+  "hdd": 5001
+ },
+ {
+  "name": "GORE BAY CLIMATE",
+  "province": "ON",
+  "hdd": 4448
+ },
+ {
+  "name": "OTTAWA INTL",
+  "province": "ON",
+  "hdd": 4354
+ },
+ {
+  "name": "COLLINGWOOD",
+  "province": "ON",
+  "hdd": 3908
+ },
+ {
+  "name": "LAGOON CITY",
+  "province": "ON",
+  "hdd": 4242
+ },
+ {
+  "name": "MUSKOKA",
+  "province": "ON",
+  "hdd": 4622
+ },
+ {
+  "name": "WIARTON",
+  "province": "ON",
+  "hdd": 4154
+ },
+ {
+  "name": "GODERICH",
+  "province": "ON",
+  "hdd": 3839
+ },
+ {
+  "name": "PORT WELLER",
+  "province": "ON",
+  "hdd": 3347
+ },
+ {
+  "name": "WINDSOR",
+  "province": "ON",
+  "hdd": 3306
+ },
+ {
+  "name": "ERIEAU",
+  "province": "ON",
+  "hdd": 3419
+ },
+ {
+  "name": "LONDON",
+  "province": "ON",
+  "hdd": 3809
+ },
+ {
+  "name": "MOUNT FOREST",
+  "province": "ON",
+  "hdd": 4331
+ },
+ {
+  "name": "BURLINGTON PIERS",
+  "province": "ON",
+  "hdd": 3449
+ },
+ {
+  "name": "COBOURG",
+  "province": "ON",
+  "hdd": 3931
+ },
+ {
+  "name": "POINT PETRE ",
+  "province": "ON",
+  "hdd": 3836
+ },
+ {
+  "name": "TORONTO CITY CENTRE",
+  "province": "ON",
+  "hdd": 3559
+ },
+ {
+  "name": "TORONTO BUTTONVILLE",
+  "province": "ON",
+  "hdd": 3863
+ },
+ {
+  "name": "TORONTO INTL",
+  "province": "ON",
+  "hdd": 3664
+ },
+ {
+  "name": "TRENTON",
+  "province": "ON",
+  "hdd": 3935
+ },
+ {
+  "name": "PETERBOROUGH",
+  "province": "ON",
+  "hdd": 4268
+ },
+ {
+  "name": "BANCROFT",
+  "province": "ON",
+  "hdd": 4913
+ },
+ {
+  "name": "DESCHAMBAULT",
+  "province": "QC",
+  "hdd": 5050
+ },
+ {
+  "name": "L'ASSOMPTION",
+  "province": "QC",
+  "hdd": 4531
+ },
+ {
+  "name": "L'ÉTAPE",
+  "province": "QC",
+  "hdd": 6527
+ },
+ {
+  "name": "QUÉBEC INTL",
+  "province": "QC",
+  "hdd": 4838
+ },
+ {
+  "name": "STE-FOY",
+  "province": "QC",
+  "hdd": 4754
+ },
+ {
+  "name": "FRELIGHSBURG",
+  "province": "QC",
+  "hdd": 4253
+ },
+ {
+  "name": "LENNOXVILLE",
+  "province": "QC",
+  "hdd": 4517
+ },
+ {
+  "name": "MCTAVISH",
+  "province": "QC",
+  "hdd": 4028
+ },
+ {
+  "name": "MONTRÉAL INTL",
+  "province": "QC",
+  "hdd": 4167
+ },
+ {
+  "name": "NICOLET",
+  "province": "QC",
+  "hdd": 4560
+ },
+ {
+  "name": "STE-CLOTHILDE",
+  "province": "QC",
+  "hdd": 4332
+ },
+ {
+  "name": "MONTRÉAL-ST-HUBERT",
+  "province": "QC",
+  "hdd": 4275
+ },
+ {
+  "name": "BEAUCEVILLE",
+  "province": "QC",
+  "hdd": 4942
+ },
+ {
+  "name": "STE-ANNE-DE-BELLEVUE",
+  "province": "QC",
+  "hdd": 4281
+ },
+ {
+  "name": "ST-ANICET",
+  "province": "QC",
+  "hdd": 4296
+ },
+ {
+  "name": "L'ACADIE",
+  "province": "QC",
+  "hdd": 4275
+ },
+ {
+  "name": "MANIWAKI AIRPORT",
+  "province": "QC",
+  "hdd": 4908
+ },
+ {
+  "name": "MONTRÉAL MIRABEL  INTL",
+  "province": "QC",
+  "hdd": 4569
+ },
+ {
+  "name": "ST-JOVITE",
+  "province": "QC",
+  "hdd": 5103
+ },
+ {
+  "name": "BAIE-COMEAU A",
+  "province": "QC",
+  "hdd": 5600
+ },
+ {
+  "name": "LOURDES DE BLANC SABLON",
+  "province": "QC",
+  "hdd": 6045
+ },
+ {
+  "name": "CAP-ROUGE",
+  "province": "QC",
+  "hdd": 5148
+ },
+ {
+  "name": "CHARLEVOIX",
+  "province": "QC",
+  "hdd": 6221
+ },
+ {
+  "name": "CHEVERY",
+  "province": "QC",
+  "hdd": 6002
+ },
+ {
+  "name": "CAP-TOURMENTE",
+  "province": "QC",
+  "hdd": 4658
+ },
+ {
+  "name": "HAVRE ST-PIERRE",
+  "province": "QC",
+  "hdd": 5860
+ },
+ {
+  "name": "ÎLE AUX PERROQUETS",
+  "province": "QC",
+  "hdd": 5798
+ },
+ {
+  "name": "ÎLE ROUGE",
+  "province": "QC",
+  "hdd": 5395
+ },
+ {
+  "name": "LONGUE-POINTE-DE-MINGAN",
+  "province": "QC",
+  "hdd": 5987
+ },
+ {
+  "name": "NATASHQUAN",
+  "province": "QC",
+  "hdd": 5757
+ },
+ {
+  "name": "POINTE DE L'ISLET",
+  "province": "QC",
+  "hdd": 5014
+ },
+ {
+  "name": "POINTE CLAVEAU",
+  "province": "QC",
+  "hdd": 5123
+ },
+ {
+  "name": "SEPT-ÎLES",
+  "province": "QC",
+  "hdd": 5924
+ },
+ {
+  "name": "LAC EON",
+  "province": "QC",
+  "hdd": 7068
+ },
+ {
+  "name": "POINTE-DES-MONTS",
+  "province": "QC",
+  "hdd": 5594
+ },
+ {
+  "name": "POINTE NOIRE",
+  "province": "QC",
+  "hdd": 5318
+ },
+ {
+  "name": "BAIE-COMEAU",
+  "province": "QC",
+  "hdd": 5494
+ },
+ {
+  "name": "AMQUI",
+  "province": "QC",
+  "hdd": 5404
+ },
+ {
+  "name": "CAP-D'ESPOIR",
+  "province": "QC",
+  "hdd": 5225
+ },
+ {
+  "name": "CAP-MADELEINE",
+  "province": "QC",
+  "hdd": 5077
+ },
+ {
+  "name": "GASPÉ",
+  "province": "QC",
+  "hdd": 5263
+ },
+ {
+  "name": "ÎLES DE LA MADELEINE",
+  "province": "QC",
+  "hdd": 4494
+ },
+ {
+  "name": "LA POCATIÈRE",
+  "province": "QC",
+  "hdd": 4894
+ },
+ {
+  "name": "MONT JOLI ",
+  "province": "QC",
+  "hdd": 5100
+ },
+ {
+  "name": "NEW CARLISLE ",
+  "province": "QC",
+  "hdd": 4982
+ },
+ {
+  "name": "POINTE-AU-PÈRE",
+  "province": "QC",
+  "hdd": 5205
+ },
+ {
+  "name": "RIVIERE-DU-LOUP",
+  "province": "QC",
+  "hdd": 5212
+ },
+ {
+  "name": "BAGOTVILLE",
+  "province": "QC",
+  "hdd": 5420
+ },
+ {
+  "name": "BONNARD",
+  "province": "QC",
+  "hdd": 6803
+ },
+ {
+  "name": "CHAMOUCHOUANE",
+  "province": "QC",
+  "hdd": 6296
+ },
+ {
+  "name": "CHUTE-DES-PASSES",
+  "province": "QC",
+  "hdd": 6263
+ },
+ {
+  "name": "JONQUIÈRE",
+  "province": "QC",
+  "hdd": 5343
+ },
+ {
+  "name": "NORMANDIN",
+  "province": "QC",
+  "hdd": 5937
+ },
+ {
+  "name": "ROBERVAL",
+  "province": "QC",
+  "hdd": 5527
+ },
+ {
+  "name": "LAC BENOIT",
+  "province": "QC",
+  "hdd": 7333
+ },
+ {
+  "name": "MANOUANE",
+  "province": "QC",
+  "hdd": 6906
+ },
+ {
+  "name": "LA BAIE",
+  "province": "QC",
+  "hdd": 5625
+ },
+ {
+  "name": "LA TUQUE",
+  "province": "QC",
+  "hdd": 5396
+ },
+ {
+  "name": "BARRAGE TEMISCAMINGUE",
+  "province": "QC",
+  "hdd": 4820
+ },
+ {
+  "name": "ROUYN",
+  "province": "QC",
+  "hdd": 5635
+ },
+ {
+  "name": "ROUYN-NORANDA",
+  "province": "QC",
+  "hdd": 5807
+ },
+ {
+  "name": "MATAGAMI",
+  "province": "QC",
+  "hdd": 6385
+ },
+ {
+  "name": "VAL-D'OR",
+  "province": "QC",
+  "hdd": 5782
+ },
+ {
+  "name": "KUUJJUARAPIK",
+  "province": "QC",
+  "hdd": 7577
+ },
+ {
+  "name": "SCHEFFERVILLE",
+  "province": "QC",
+  "hdd": 7926
+ },
+ {
+  "name": "BAS CARAQUET",
+  "province": "NB",
+  "hdd": 4756
+ },
+ {
+  "name": "BATHURST",
+  "province": "NB",
+  "hdd": 4979
+ },
+ {
+  "name": "FREDERICTON",
+  "province": "NB",
+  "hdd": 4481
+ },
+ {
+  "name": "MISCOU ISLAND",
+  "province": "NB",
+  "hdd": 4845
+ },
+ {
+  "name": "MONCTON INTL",
+  "province": "NB",
+  "hdd": 4514
+ },
+ {
+  "name": "POINT LEPREAU",
+  "province": "NB",
+  "hdd": 4255
+ },
+ {
+  "name": "SAINT JOHN",
+  "province": "NB",
+  "hdd": 4580
+ },
+ {
+  "name": "ST-STEPHEN",
+  "province": "NB",
+  "hdd": 4406
+ },
+ {
+  "name": "BRIER ISLAND",
+  "province": "NS",
+  "hdd": 3735
+ },
+ {
+  "name": "GRAND ETANG",
+  "province": "NS",
+  "hdd": 3983
+ },
+ {
+  "name": "GREENWOOD",
+  "province": "NS",
+  "hdd": 3938
+ },
+ {
+  "name": "HALIFAX INTL",
+  "province": "NS",
+  "hdd": 4111
+ },
+ {
+  "name": "KEJIMKUJIK",
+  "province": "NS",
+  "hdd": 4049
+ },
+ {
+  "name": "SABLE ISLAND",
+  "province": "NS",
+  "hdd": 3526
+ },
+ {
+  "name": "SHEARWATER",
+  "province": "NS",
+  "hdd": 3870
+ },
+ {
+  "name": "SYDNEY",
+  "province": "NS",
+  "hdd": 4315
+ },
+ {
+  "name": "WESTERN HEAD",
+  "province": "NS",
+  "hdd": 4020
+ },
+ {
+  "name": "YARMOUTH",
+  "province": "NS",
+  "hdd": 3820
+ },
+ {
+  "name": "CHARLOTTETOWN",
+  "province": "PE",
+  "hdd": 4404
+ },
+ {
+  "name": "EAST POINT",
+  "province": "PE",
+  "hdd": 4354
+ },
+ {
+  "name": "NORTH CAPE",
+  "province": "PE",
+  "hdd": 4428
+ },
+ {
+  "name": "SUMMERSIDE",
+  "province": "PE",
+  "hdd": 4378
+ },
+ {
+  "name": "BADGER",
+  "province": "NL",
+  "hdd": 5201
+ },
+ {
+  "name": "BONAVISTA",
+  "province": "NL",
+  "hdd": 4649
+ },
+ {
+  "name": "BURGEO",
+  "province": "NL",
+  "hdd": 4629
+ },
+ {
+  "name": "CORNER BROOK",
+  "province": "NL",
+  "hdd": 4858
+ },
+ {
+  "name": "DANIELS HARBOUR",
+  "province": "NL",
+  "hdd": 5100
+ },
+ {
+  "name": "DEER LAKE",
+  "province": "NL",
+  "hdd": 5004
+ },
+ {
+  "name": "GANDER INTL",
+  "province": "NL",
+  "hdd": 4861
+ },
+ {
+  "name": "LA SCIE",
+  "province": "NL",
+  "hdd": 5309
+ },
+ {
+  "name": "ST-JOHN'S INTL",
+  "province": "NL",
+  "hdd": 4578
+ },
+ {
+  "name": "ST-LAWRENCE",
+  "province": "NL",
+  "hdd": 4373
+ },
+ {
+  "name": "STEPHENVILLE",
+  "province": "NL",
+  "hdd": 4556
+ },
+ {
+  "name": "TWILLINGATE",
+  "province": "NL",
+  "hdd": 4986
+ },
+ {
+  "name": "WRECKHOUSE",
+  "province": "NL",
+  "hdd": 4477
+ },
+ {
+  "name": "CARTWRIGHT",
+  "province": "NL",
+  "hdd": 6296
+ },
+ {
+  "name": "CHURCHILL FALLS",
+  "province": "NL",
+  "hdd": 7390
+ },
+ {
+  "name": "GOOSE",
+  "province": "NL",
+  "hdd": 6348
+ },
+ {
+  "name": "MARY'S HARBOUR",
+  "province": "NL",
+  "hdd": 6106
+ },
+ {
+  "name": "WABUSH",
+  "province": "NL",
+  "hdd": 7414
+ },
+ {
+  "name": "FORT NELSON",
+  "province": "BC",
+  "hdd": 6572
+ },
+ {
+  "name": "DEASE LAKE",
+  "province": "BC",
+  "hdd": 6732
+ },
+ {
+  "name": "BURWASH",
+  "province": "YT",
+  "hdd": 7672
+ },
+ {
+  "name": "CARMACKS",
+  "province": "YT",
+  "hdd": 7396
+ },
+ {
+  "name": "FARO",
+  "province": "YT",
+  "hdd": 7227
+ },
+ {
+  "name": "HAINES JUNCTION",
+  "province": "YT",
+  "hdd": 7196
+ },
+ {
+  "name": "HERSCHEL ISLAND",
+  "province": "YT",
+  "hdd": 9488
+ },
+ {
+  "name": "IVVAVIK NAT. PARK",
+  "province": "YT",
+  "hdd": 9462
+ },
+ {
+  "name": "MACMILLAN PASS",
+  "province": "YT",
+  "hdd": 8580
+ },
+ {
+  "name": "MAYO",
+  "province": "YT",
+  "hdd": 7303
+ },
+ {
+  "name": "OLD CROW",
+  "province": "YT",
+  "hdd": 9247
+ },
+ {
+  "name": "DAWSON",
+  "province": "YT",
+  "hdd": 7917
+ },
+ {
+  "name": "TESLIN",
+  "province": "YT",
+  "hdd": 6874
+ },
+ {
+  "name": "WATSON LAKE",
+  "province": "YT",
+  "hdd": 7199
+ },
+ {
+  "name": "WHITEHORSE",
+  "province": "YT",
+  "hdd": 6522
+ },
+ {
+  "name": "DELINE ",
+  "province": "NT",
+  "hdd": 8602
+ },
+ {
+  "name": "DEADMEN VALLEY",
+  "province": "NT",
+  "hdd": 7199
+ },
+ {
+  "name": "FORT GOOD HOPE ",
+  "province": "NT",
+  "hdd": 8351
+ },
+ {
+  "name": "FORT LIARD",
+  "province": "NT",
+  "hdd": 6713
+ },
+ {
+  "name": "FORT PROVIDENCE",
+  "province": "NT",
+  "hdd": 7285
+ },
+ {
+  "name": "FORT RELIANCE",
+  "province": "NT",
+  "hdd": 8377
+ },
+ {
+  "name": "FORT SIMPSON",
+  "province": "NT",
+  "hdd": 7360
+ },
+ {
+  "name": "FORT SMITH",
+  "province": "NT",
+  "hdd": 7037
+ },
+ {
+  "name": "HAY RIVER",
+  "province": "NT",
+  "hdd": 7284
+ },
+ {
+  "name": "INNER WHALEBACKS",
+  "province": "NT",
+  "hdd": 7754
+ },
+ {
+  "name": "INUVIK",
+  "province": "NT",
+  "hdd": 9003
+ },
+ {
+  "name": "KEATS POINT",
+  "province": "NT",
+  "hdd": 9792
+ },
+ {
+  "name": "LAC LA MARTRE",
+  "province": "NT",
+  "hdd": 8111
+ },
+ {
+  "name": "NORMAN WELLS",
+  "province": "NT",
+  "hdd": 8231
+ },
+ {
+  "name": "PAULATUK",
+  "province": "NT",
+  "hdd": 9624
+ },
+ {
+  "name": "PELLY ISLAND",
+  "province": "NT",
+  "hdd": 9766
+ },
+ {
+  "name": "RABBIT KETTLE",
+  "province": "NT",
+  "hdd": 7778
+ },
+ {
+  "name": "TUKTOYAKTUK",
+  "province": "NT",
+  "hdd": 9665
+ },
+ {
+  "name": "YELLOWKNIFE",
+  "province": "NT",
+  "hdd": 7856
+ },
+ {
+  "name": "YOHIN",
+  "province": "NT",
+  "hdd": 6972
+ },
+ {
+  "name": "LIVERPOOL BAY",
+  "province": "NT",
+  "hdd": 9854
+ },
+ {
+  "name": "LITTLE CHICAGO",
+  "province": "NT",
+  "hdd": 8716
+ },
+ {
+  "name": "LUTSELK'E",
+  "province": "NT",
+  "hdd": 8098
+ },
+ {
+  "name": "STORM HILLS",
+  "province": "NT",
+  "hdd": 9495
+ },
+ {
+  "name": "LINDBURG LANDING",
+  "province": "NT",
+  "hdd": 7403
+ },
+ {
+  "name": "LOWER CARP LAKE",
+  "province": "NT",
+  "hdd": 8513
+ },
+ {
+  "name": "TRAIL VALLEY",
+  "province": "NT",
+  "hdd": 9319
+ },
+ {
+  "name": "BAKER LAKE",
+  "province": "NU",
+  "hdd": 10235
+ },
+ {
+  "name": "KUGLUKTUK",
+  "province": "NU",
+  "hdd": 9967
+ },
+ {
+  "name": "CORAL HARBOUR",
+  "province": "NU",
+  "hdd": 10173
+ },
+ {
+  "name": "ENNADAI LAKE",
+  "province": "NU",
+  "hdd": 9141
+ },
+ {
+  "name": "ARVIAT CLIMATE",
+  "province": "NU",
+  "hdd": 9648
+ },
+ {
+  "name": "GJOA HAVEN CLIMATE",
+  "province": "NU",
+  "hdd": 11322
+ },
+ {
+  "name": "HAT ISLAND",
+  "province": "NU",
+  "hdd": 11177
+ },
+ {
+  "name": "KUGAARUK CLIMATE",
+  "province": "NU",
+  "hdd": 11047
+ },
+ {
+  "name": "RANKIN INLET",
+  "province": "NU",
+  "hdd": 9999
+ },
+ {
+  "name": "SHEPHERD BAY",
+  "province": "NU",
+  "hdd": 11153
+ },
+ {
+  "name": "LUPIN",
+  "province": "NU",
+  "hdd": 10103
+ },
+ {
+  "name": "ALERT CLIMATE",
+  "province": "NU",
+  "hdd": 12301
+ },
+ {
+  "name": "ARCTIC BAY ",
+  "province": "NU",
+  "hdd": 11002
+ },
+ {
+  "name": "BREVOORT ISLAND",
+  "province": "NU",
+  "hdd": 9316
+ },
+ {
+  "name": "BROUGHTON ISLAND",
+  "province": "NU",
+  "hdd": 10102
+ },
+ {
+  "name": "QIKIQTARJUAQ CLIMATE",
+  "province": "NU",
+  "hdd": 10088
+ },
+ {
+  "name": "CAMBRIDGE BAY",
+  "province": "NU",
+  "hdd": 11204
+ },
+ {
+  "name": "CAPE DORSET CLIMATE",
+  "province": "NU",
+  "hdd": 9258
+ },
+ {
+  "name": "CAPE DYER",
+  "province": "NU",
+  "hdd": 9946
+ },
+ {
+  "name": "CAPE HOOPER",
+  "province": "NU",
+  "hdd": 10275
+ },
+ {
+  "name": "CLYDE RIVER CLIMATE",
+  "province": "NU",
+  "hdd": 10723
+ },
+ {
+  "name": "CAPE MERCY",
+  "province": "NU",
+  "hdd": 9817
+ },
+ {
+  "name": "DEWAR LAKES",
+  "province": "NU",
+  "hdd": 10705
+ },
+ {
+  "name": "EUREKA",
+  "province": "NU",
+  "hdd": 12964
+ },
+ {
+  "name": "HALL BEACH",
+  "province": "NU",
+  "hdd": 11059
+ },
+ {
+  "name": "IQALUIT",
+  "province": "NU",
+  "hdd": 9483
+ },
+ {
+  "name": "ISACHSEN",
+  "province": "NU",
+  "hdd": 11795
+ },
+ {
+  "name": "LONGSTAFF BLUFF",
+  "province": "NU",
+  "hdd": 10501
+ },
+ {
+  "name": "PANGNIRTUNG",
+  "province": "NU",
+  "hdd": 9299
+ },
+ {
+  "name": "POND INLET",
+  "province": "NU",
+  "hdd": 11304
+ },
+ {
+  "name": "REA POINT",
+  "province": "NU",
+  "hdd": 11704
+ },
+ {
+  "name": "RESOLUTE BAY",
+  "province": "NU",
+  "hdd": 11759
+ },
+ {
+  "name": "RESOLUTION ISLAND",
+  "province": "NU",
+  "hdd": 8918
+ },
+ {
+  "name": "ROWLEY ISLAND",
+  "province": "NU",
+  "hdd": 10454
+ },
+ {
+  "name": "TALOYOAK",
+  "province": "NU",
+  "hdd": 11338
+ },
+ {
+  "name": "HOLMAN",
+  "province": "NT",
+  "hdd": 10339
+ },
+ {
+  "name": "SACHS HARBOUR CLIMATE",
+  "province": "NT",
+  "hdd": 10617
+ },
+ {
+  "name": "MOULD BAY",
+  "province": "NT",
+  "hdd": 11960
+ },
+ {
+  "name": "FORT VERMILION",
+  "province": "AB",
+  "hdd": 6249
+ },
+ {
+  "name": "HIGH LEVEL",
+  "province": "AB",
+  "hdd": 6651
+ },
+ {
+  "name": "GARDEN RIVER",
+  "province": "AB",
+  "hdd": 6582
+ },
+ {
+  "name": "COLLINS BAY",
+  "province": "SK",
+  "hdd": 7509
+ },
+ {
+  "name": "STONY RAPIDS",
+  "province": "SK",
+  "hdd": 7569
+ },
+ {
+  "name": "URANIUM CITY ",
+  "province": "SK",
+  "hdd": 7487
+ },
+ {
+  "name": "CHURCHILL",
+  "province": "MB",
+  "hdd": 8578
+ },
+ {
+  "name": "TADOULE LAKE",
+  "province": "MB",
+  "hdd": 8407
+ },
+ {
+  "name": "INUKJUAK",
+  "province": "QC",
+  "hdd": 8283
+ },
+ {
+  "name": "KUUJJUAQ",
+  "province": "QC",
+  "hdd": 8022
+ }
+]
