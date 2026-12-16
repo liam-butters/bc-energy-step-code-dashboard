@@ -1,0 +1,10 @@
+{
+  "name": "nrcan-dashboard-backend",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Netlify Function backend querying the national NRCan EnerGuide dataset hosted on Turso",
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "@netlify/functions": "^7.0.0"
+  }
+}

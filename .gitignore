@@ -1,3 +1,7 @@
 nrcan.db
 national.db
 national_pilot.db
+national.db-wal
+national.db-shm
+node_modules/
+.netlify/

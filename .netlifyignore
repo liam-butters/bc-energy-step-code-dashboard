@@ -1,0 +1,6 @@
+node_modules/
+*.db
+*.db-wal
+*.db-shm
+NRCan_open_data_columns.xlsx
+unmatched_weather_locations.csv
