@@ -1,0 +1,632 @@
+(function () {
+  'use strict';
+
+  var API_BASE = '/.netlify/functions/query';
+  var MIN_YEAR = 2016;
+  var MAX_YEAR = 2026;
+  var PARTIAL_YEAR_LABELS = { 2026: 'H1 2026' };
+  function yearLabel(y) { return PARTIAL_YEAR_LABELS[y] || String(y); }
+
+  var SERIES_COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+
+  var PROVINCES = [
+    ['', 'All of Canada'], ['BC', 'British Columbia'], ['AB', 'Alberta'], ['SK', 'Saskatchewan'],
+    ['MB', 'Manitoba'], ['ON', 'Ontario'], ['QC', 'Quebec'], ['NB', 'New Brunswick'],
+    ['NS', 'Nova Scotia'], ['PE', 'Prince Edward Island'], ['NL', 'Newfoundland and Labrador'],
+    ['YT', 'Yukon'], ['NT', 'Northwest Territories'], ['NU', 'Nunavut']
+  ];
+  var PROVINCE_NAME = {}; PROVINCES.forEach(function (p) { if (p[0]) PROVINCE_NAME[p[0]] = p[1]; });
+
+  var state = {
+    province: 'BC', evalType: '', buildingType: '', climateZone: '',
+    yearFrom: MIN_YEAR, yearTo: MAX_YEAR
+  };
+
+  function currentFilters(opts) {
+    opts = opts || {};
+    var f = {};
+    if (state.province && !opts.ignoreProvince) f.province = state.province;
+    if (state.evalType) f.eval_type = state.evalType;
+    if (state.buildingType) f.building_type = state.buildingType;
+    if (state.climateZone) f.climate_zone = state.climateZone;
+    f.year_min = state.yearFrom;
+    f.year_max = state.yearTo;
+    return f;
+  }
+
+  function buildUrl(params) {
+    var qs = Object.keys(params).filter(function (k) { return params[k] !== '' && params[k] != null; })
+      .map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]); }).join('&');
+    return API_BASE + (qs ? '?' + qs : '');
+  }
+
+  var cache = {};
+  function apiGet(params) {
+    var url = buildUrl(params);
+    if (cache[url]) return cache[url];
+    var p = fetch(url).then(function (r) { return r.json(); }).then(function (d) {
+      if (d && d.error) throw new Error(d.error);
+      return d;
+    }).catch(function (err) {
+      console.warn('API error for', url, err);
+      return null;
+    });
+    cache[url] = p;
+    return p;
+  }
+  function clearCache() { cache = {}; }
+
+  function fetchAvgByYear(metric, filters) {
+    var params = Object.assign({ mode: 'aggregate', group_by: 'source_year', metric: metric }, filters);
+    return apiGet(params).then(function (rows) {
+      if (!rows) return [];
+      return rows.map(function (r) { return { year: r.group_value, avg: r.avg_value, n: r.n }; })
+        .filter(function (r) { return r.year != null; })
+        .sort(function (a, b) { return a.year - b.year; });
+    });
+  }
+
+  // Two-step pattern: discover the distinct category values present under the
+  // current filters (one call, no year grouping), then issue one call per
+  // category, grouped by year and filtered to that category, and assemble a
+  // year x category count matrix client-side. Keeps every chart working
+  // against the existing single-group_by aggregate endpoint - no backend
+  // change needed for the *shape* of this query (only for which columns are
+  // allowed to group by at all, which is a one-line allowlist addition).
+  function fetchCategoryByYear(categoryCol, filters, opts) {
+    opts = opts || {};
+    var discoverParams = Object.assign({ mode: 'aggregate', group_by: categoryCol, metric: 'HEATEDFLOORAREA' }, filters);
+    return apiGet(discoverParams).then(function (catRows) {
+      if (!catRows || !catRows.length) return { years: [], catKeys: [], rows: [] };
+      var cats = catRows.map(function (r) { return r.group_value; }).filter(function (c) { return c != null && c !== ''; });
+      if (opts.catOrder) {
+        cats = opts.catOrder.filter(function (c) { return cats.indexOf(c) !== -1; })
+          .concat(cats.filter(function (c) { return opts.catOrder.indexOf(c) === -1; }));
+      }
+      var calls = cats.map(function (c) {
+        var p = {}; p[categoryCol] = c;
+        return apiGet(Object.assign({ mode: 'aggregate', group_by: 'source_year', metric: 'HEATEDFLOORAREA' }, filters, p))
+          .then(function (rows) { return { cat: c, rows: rows || [] }; });
+      });
+      return Promise.all(calls).then(function (results) {
+        var byYear = {};
+        results.forEach(function (res) {
+          res.rows.forEach(function (r) {
+            if (r.group_value == null) return;
+            var acc = byYear[r.group_value] || (byYear[r.group_value] = {});
+            acc[res.cat] = r.n;
+          });
+        });
+        var years = Object.keys(byYear).map(Number).sort(function (a, b) { return a - b; });
+        var rowsOut = years.map(function (year) {
+          var raw = byYear[year] || {};
+          var total = cats.reduce(function (a, c) { return a + (raw[c] || 0); }, 0);
+          var segs = cats.map(function (c) { return { category: c, count: raw[c] || 0, pct: total ? 100 * (raw[c] || 0) / total : 0 }; });
+          return { year: year, total: total, segs: segs };
+        });
+        return { years: years, catKeys: cats, rows: rowsOut };
+      });
+    });
+  }
+
+  function fetchProvinceComparison(metric) {
+    var filters = currentFilters({ ignoreProvince: true });
+    return apiGet(Object.assign({ mode: 'aggregate', group_by: 'PROVINCE', metric: metric }, filters)).then(function (rows) {
+      if (!rows) return [];
+      return rows.filter(function (r) { return r.group_value; })
+        .map(function (r) { return { province: r.group_value, label: PROVINCE_NAME[r.group_value] || r.group_value, avg: r.avg_value, n: r.n }; })
+        .sort(function (a, b) { return (b.avg || 0) - (a.avg || 0); });
+    });
+  }
+
+  var MAX_SAMPLE_ROWS = 2000;
+  var PAGE_SIZE = 500;
+  function fetchSample(metric, filters) {
+    var pages = Math.ceil(MAX_SAMPLE_ROWS / PAGE_SIZE);
+    var calls = [];
+    for (var i = 0; i < pages; i++) {
+      calls.push(apiGet(Object.assign({ mode: 'rows', limit: PAGE_SIZE, offset: i * PAGE_SIZE }, filters)));
+    }
+    return Promise.all(calls).then(function (results) {
+      var values = [];
+      results.forEach(function (rows) {
+        if (!rows) return;
+        rows.forEach(function (r) { var v = r[metric]; if (v != null && !isNaN(v)) values.push(Number(v)); });
+      });
+      return values;
+    });
+  }
+
+  // ---- number formatting ----
+  function fmtNum(decimals) {
+    return function (n) { return (n == null || isNaN(n)) ? '—' : n.toLocaleString(undefined, { maximumFractionDigits: decimals, minimumFractionDigits: 0 }); };
+  }
+  var fmt0 = fmtNum(0), fmt1 = fmtNum(1);
+  function fmtPct(n) { return (n == null || isNaN(n)) ? '—' : n.toFixed(1) + '%'; }
+
+  var CATEGORY_LABELS = {
+    step_achieved: function (k) { return k === '0' || k === 0 ? 'Fail' : ('Step ' + k); },
+    ach_step: function (k) { return k === '0' || k === 0 ? 'Fail' : ('Step ' + k); },
+    meui_step_achieved: function (k) { return k === '0' || k === 0 ? 'Fail' : ('Step ' + k); },
+    tedi_step_achieved: function (k) { return k === '0' || k === 0 ? 'Fail' : ('Step ' + k); },
+    el_achieved: function (k) { return 'EL-' + k; },
+    has_gas: function (k) { return k; }, has_heat_pump: function (k) { return k; }, has_cooling: function (k) { return k; }
+  };
+  function labelFor(col, k) { return (CATEGORY_LABELS[col] || function (x) { return x; })(k); }
+
+  // ---- drawing ----
+  var tooltipEl;
+  function ensureTooltip() {
+    if (!tooltipEl) { tooltipEl = document.createElement('div'); tooltipEl.className = 'chart-tooltip'; tooltipEl.hidden = true; }
+    return tooltipEl;
+  }
+  function showTooltip(container, html, px, py) {
+    var tip = ensureTooltip();
+    tip.innerHTML = html; tip.hidden = false; tip.style.opacity = '1';
+    if (tip.parentElement !== container) {
+      if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
+      container.appendChild(tip);
+    }
+    var rect = container.getBoundingClientRect();
+    tip.style.left = Math.max(0, px - rect.left + 8) + 'px';
+    tip.style.top = Math.max(0, py - rect.top - 28) + 'px';
+  }
+  function hideTooltip() { if (tooltipEl) tooltipEl.style.opacity = '0'; }
+
+  function ensureSvg(el, width, height, label) {
+    var svg = d3.select(el).select('svg');
+    if (svg.empty()) svg = d3.select(el).append('svg').attr('role', 'img');
+    svg.attr('width', width).attr('height', height).attr('viewBox', '0 0 ' + width + ' ' + height).attr('aria-label', label || 'Chart');
+    svg.selectAll('*').remove();
+    return svg;
+  }
+  function emptyState(svg, width, height, message) {
+    svg.append('text').attr('class', 'chart-empty').attr('x', width / 2).attr('y', height / 2)
+      .attr('text-anchor', 'middle').text(message || 'No data for this selection');
+  }
+  function loadingState(el) {
+    var width = Math.max(el.clientWidth || 320, 260), height = 200;
+    var svg = ensureSvg(el, width, height);
+    svg.append('text').attr('class', 'chart-loading').attr('x', width / 2).attr('y', height / 2).attr('text-anchor', 'middle').text('Loading…');
+  }
+
+  function drawAvgByYearBars(el, yearRows, opts) {
+    opts = opts || {};
+    var width = Math.max(el.clientWidth || 320, 260);
+    var height = 240;
+    var margin = { top: 20, right: 12, bottom: 28, left: 50 };
+    var svg = ensureSvg(el, width, height, opts.label);
+    var rows = yearRows.filter(function (d) { return d[opts.key] != null; });
+    if (!rows.length) { emptyState(svg, width, height); return; }
+    var x = d3.scaleBand().domain(yearRows.map(function (d) { return String(d.year); })).range([margin.left, width - margin.right]).padding(0.25);
+    var max = d3.max(rows, function (d) { return d[opts.key]; }) || 1;
+    var min = Math.min(0, d3.min(rows, function (d) { return d[opts.key]; }));
+    var y = d3.scaleLinear().domain([min, max * 1.18]).nice().range([height - margin.bottom, margin.top]);
+    var zeroY = y(0);
+    var g = svg.append('g');
+    g.append('g').selectAll('line').data(y.ticks(4)).join('line')
+      .attr('x1', margin.left).attr('x2', width - margin.right)
+      .attr('y1', function (d) { return y(d); }).attr('y2', function (d) { return y(d); }).style('stroke', 'var(--grid-line)');
+    g.append('g').attr('transform', 'translate(0,' + (height - margin.bottom) + ')')
+      .call(d3.axisBottom(x).tickSize(0).tickFormat(function (d) { return yearLabel(Number(d)); }))
+      .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('text').style('fill', 'var(--ink-secondary)').style('font-size', '0.68rem'); });
+    g.append('g').attr('transform', 'translate(' + margin.left + ',0)')
+      .call(d3.axisLeft(y).ticks(4).tickFormat(opts.valueFmt))
+      .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('line').remove(); gg.selectAll('text').style('fill', 'var(--ink-secondary)').style('font-size', '0.72rem'); });
+    var bars = g.selectAll('rect').data(rows).join('rect')
+      .attr('x', function (d) { return x(String(d.year)); }).attr('width', x.bandwidth())
+      .attr('y', function (d) { return Math.min(zeroY, y(d[opts.key])); })
+      .attr('height', function (d) { return Math.max(1, Math.abs(y(d[opts.key]) - zeroY)); })
+      .attr('rx', 3).style('fill', 'var(--series-1)');
+    bars.on('mousemove', function (event, d) {
+      var line = '<b>' + yearLabel(d.year) + '</b><br>' + opts.valueFmt(d[opts.key]) + (opts.unit ? ' ' + opts.unit : '');
+      line += opts.key === 'n' ? ' homes' : (' avg · ' + fmt0(d.n) + ' homes');
+      showTooltip(el, line, event.clientX, event.clientY);
+    }).on('mouseleave', hideTooltip);
+  }
+
+  function drawStackedBars100(el, breakdown, opts) {
+    opts = opts || {};
+    var width = Math.max(el.clientWidth || 320, 280);
+    var height = 270;
+    var margin = { top: 14, right: 12, bottom: 28, left: 40 };
+    var svg = ensureSvg(el, width, height, opts.label);
+    if (!breakdown.years.length) { emptyState(svg, width, height); return; }
+    var x = d3.scaleBand().domain(breakdown.years.map(String)).range([margin.left, width - margin.right]).padding(0.22);
+    var y = d3.scaleLinear().domain([0, 100]).range([height - margin.bottom, margin.top]);
+    var catKeys = breakdown.catKeys;
+    var color = d3.scaleOrdinal().domain(catKeys).range(catKeys.map(function (_, i) { return SERIES_COLORS[i % SERIES_COLORS.length]; }));
+    var g = svg.append('g');
+    g.append('g').selectAll('line').data([0, 25, 50, 75, 100]).join('line')
+      .attr('x1', margin.left).attr('x2', width - margin.right)
+      .attr('y1', function (d) { return y(d); }).attr('y2', function (d) { return y(d); }).style('stroke', 'var(--grid-line)');
+    g.append('g').attr('transform', 'translate(0,' + (height - margin.bottom) + ')')
+      .call(d3.axisBottom(x).tickSize(0).tickFormat(function (d) { return yearLabel(Number(d)); }))
+      .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('text').style('fill', 'var(--ink-secondary)').style('font-size', '0.68rem'); });
+    g.append('g').attr('transform', 'translate(' + margin.left + ',0)')
+      .call(d3.axisLeft(y).tickValues([0, 50, 100]).tickFormat(function (d) { return d + '%'; }))
+      .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('line').remove(); gg.selectAll('text').style('fill', 'var(--ink-secondary)').style('font-size', '0.72rem'); });
+    var yearGroups = g.selectAll('g.year-col').data(breakdown.rows).join('g').attr('class', 'year-col')
+      .attr('transform', function (d) { return 'translate(' + x(String(d.year)) + ',0)'; });
+    yearGroups.each(function (yearData) {
+      var gy = d3.select(this);
+      var cum = 0;
+      yearData.segs.forEach(function (seg) {
+        var y0 = cum, y1 = cum + seg.pct;
+        cum = y1;
+        if (!seg.count) return;
+        var rect = gy.append('rect')
+          .attr('x', 1).attr('width', Math.max(0, x.bandwidth() - 2))
+          .attr('y', y(y1)).attr('height', Math.max(0, y(y0) - y(y1)) - 1)
+          .style('fill', color(seg.category));
+        rect.on('mousemove', function (event) {
+          showTooltip(el, '<b>' + (opts.labelFn ? opts.labelFn(seg.category) : seg.category) + ', ' + yearLabel(yearData.year) + '</b><br>' + seg.pct.toFixed(1) + '% (' + fmt0(seg.count) + ' homes)', event.clientX, event.clientY);
+        }).on('mouseleave', hideTooltip);
+      });
+    });
+    var legend = d3.select(el.parentElement).select('.chart-legend');
+    if (legend.empty()) legend = d3.select(el.parentElement).insert('div', '.chart-note').attr('class', 'chart-legend');
+    legend.selectAll('*').remove();
+    catKeys.forEach(function (c) {
+      var item = legend.append('span').attr('class', 'legend-item');
+      item.append('span').attr('class', 'swatch').style('background', color(c));
+      item.append('span').text(opts.labelFn ? opts.labelFn(c) : c);
+    });
+  }
+
+  function drawHBars(el, rows, opts) {
+    opts = opts || {};
+    var width = Math.max(el.clientWidth || 320, 260);
+    var rowH = 28;
+    var height = Math.max(60, rows.length * rowH + 20);
+    var svg = ensureSvg(el, width, height, opts.label);
+    if (!rows.length) { emptyState(svg, width, height); return; }
+    var labelW = Math.min(width * 0.32, 160);
+    var valueW = 70;
+    var left = labelW + 10;
+    var right = width - valueW - 10;
+    var max = d3.max(rows, function (d) { return d.avg; }) || 1;
+    var x = d3.scaleLinear().domain([0, max]).range([0, right - left]);
+    var g = svg.append('g');
+    var rowSel = g.selectAll('g.hbar-row').data(rows).join('g').attr('class', 'hbar-row')
+      .attr('transform', function (d, i) { return 'translate(0,' + (i * rowH + 6) + ')'; });
+    rowSel.append('text').attr('x', labelW).attr('y', rowH / 2).attr('dy', '0.32em').attr('text-anchor', 'end')
+      .style('fill', 'var(--ink-primary)').style('font-size', '0.78rem').text(function (d) { return d.label; });
+    var bars = rowSel.append('rect')
+      .attr('x', left).attr('y', 3).attr('height', rowH - 10)
+      .attr('width', function (d) { return Math.max(1, x(d.avg)); })
+      .style('fill', 'var(--series-1)').attr('rx', 3);
+    rowSel.append('text').attr('x', function (d) { return left + x(d.avg) + 6; }).attr('y', rowH / 2).attr('dy', '0.32em')
+      .style('fill', 'var(--ink-secondary)').style('font-size', '0.76rem')
+      .text(function (d) { return opts.valueFmt(d.avg); });
+    bars.on('mousemove', function (event, d) {
+      showTooltip(el, '<b>' + d.label + '</b><br>' + opts.valueFmt(d.avg) + ' avg · ' + fmt0(d.n) + ' homes', event.clientX, event.clientY);
+    }).on('mouseleave', hideTooltip);
+  }
+
+  function drawHistogram(el, values, opts) {
+    opts = opts || {};
+    var width = Math.max(el.clientWidth || 320, 280);
+    var height = 260;
+    var margin = { top: 16, right: 14, bottom: 30, left: 44 };
+    var svg = ensureSvg(el, width, height, opts.label);
+    if (!values.length) { emptyState(svg, width, height); return; }
+    var x = d3.scaleLinear().domain(d3.extent(values)).nice().range([margin.left, width - margin.right]);
+    var bins = d3.bin().domain(x.domain()).thresholds(24)(values);
+    var y = d3.scaleLinear().domain([0, d3.max(bins, function (b) { return b.length; }) || 1]).nice().range([height - margin.bottom, margin.top]);
+    var g = svg.append('g');
+    g.append('g').attr('transform', 'translate(0,' + (height - margin.bottom) + ')')
+      .call(d3.axisBottom(x).ticks(6).tickFormat(opts.valueFmt))
+      .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('text').style('fill', 'var(--ink-secondary)').style('font-size', '0.68rem'); });
+    g.append('g').attr('transform', 'translate(' + margin.left + ',0)')
+      .call(d3.axisLeft(y).ticks(4))
+      .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('line').remove(); gg.selectAll('text').style('fill', 'var(--ink-secondary)').style('font-size', '0.72rem'); });
+    var bars = g.selectAll('rect').data(bins).join('rect')
+      .attr('x', function (d) { return x(d.x0) + 1; })
+      .attr('width', function (d) { return Math.max(0, x(d.x1) - x(d.x0) - 2); })
+      .attr('y', function (d) { return y(d.length); })
+      .attr('height', function (d) { return y(0) - y(d.length); })
+      .attr('rx', 2).style('fill', 'var(--series-3)');
+    bars.on('mousemove', function (event, d) {
+      showTooltip(el, '<b>' + opts.valueFmt(d.x0) + '–' + opts.valueFmt(d.x1) + '</b><br>' + fmt0(d.length) + ' homes in sample', event.clientX, event.clientY);
+    }).on('mouseleave', hideTooltip);
+  }
+
+  function drawChoropleth(el, legendEl, geo, dataByProvince, opts) {
+    opts = opts || {};
+    var width = Math.max(el.clientWidth || 420, 320);
+    var height = Math.round(width * 0.72);
+    var svg = ensureSvg(el, width, height, opts.label);
+    var projection = d3.geoMercator().fitSize([width - 10, height - 10], geo);
+    var path = d3.geoPath().projection(projection);
+    var values = Object.keys(dataByProvince).map(function (k) { return dataByProvince[k].avg; }).filter(function (v) { return v != null; });
+    var colorScale = d3.scaleLinear().domain(d3.extent(values).length ? d3.extent(values) : [0, 1])
+      .range(['#1b3a6b', '#338ced']).interpolate(d3.interpolateRgb);
+    var g = svg.append('g').attr('transform', 'translate(5,5)');
+    g.selectAll('path').data(geo.features).join('path')
+      .attr('class', function (d) { return 'province-shape' + (dataByProvince[d.properties.code] ? '' : ' no-data'); })
+      .attr('d', path)
+      .style('fill', function (d) {
+        var v = dataByProvince[d.properties.code];
+        return (v && v.avg != null) ? colorScale(v.avg) : null;
+      })
+      .on('mousemove', function (event, d) {
+        var v = dataByProvince[d.properties.code];
+        var html = '<b>' + d.properties.name + '</b>' + (v && v.avg != null ? ('<br>' + opts.valueFmt(v.avg) + ' avg · ' + fmt0(v.n) + ' homes') : '<br>No data');
+        showTooltip(el, html, event.clientX, event.clientY);
+      }).on('mouseleave', hideTooltip);
+    legendEl.innerHTML = '';
+    if (values.length) {
+      var ext = d3.extent(values);
+      var ramp = document.createElement('div'); ramp.className = 'map-ramp';
+      ramp.style.background = 'linear-gradient(90deg, #1b3a6b, #338ced)';
+      legendEl.appendChild(ramp);
+      var row = document.createElement('div'); row.style.display = 'flex'; row.style.justifyContent = 'space-between';
+      row.innerHTML = '<span>' + opts.valueFmt(ext[0]) + '</span><span>' + opts.valueFmt(ext[1]) + '</span>';
+      legendEl.appendChild(row);
+    }
+  }
+
+  // ---- metric registry (shared by Comparisons + Map tabs) ----
+  var METRICS = [
+    { key: 'ghg_kg', label: 'GHG emissions (kg CO2e/yr)', fmt: fmt0 },
+    { key: 'calculated_meui', label: 'MEUI (kWh/m²/yr)', fmt: fmt1 },
+    { key: 'calc_tedi', label: 'TEDI (kWh/m²/yr)', fmt: fmt1 },
+    { key: 'rounded_ach', label: 'Airtightness (ACH50)', fmt: fmt1 },
+    { key: 'HEATEDFLOORAREA', label: 'Heated floor area (m²)', fmt: fmt0 },
+    { key: 'step_achieved', label: 'Overall step achieved', fmt: fmt1 }
+  ];
+
+  // ---- chart render functions per tab ----
+  function renderOverview() {
+    var filters = currentFilters();
+    var box1 = document.getElementById('chartEntryCount'); loadingState(box1);
+    fetchAvgByYear('HEATEDFLOORAREA', filters).then(function (rows) {
+      drawAvgByYearBars(box1, rows, { key: 'n', valueFmt: fmt0, label: 'Entries by year' });
+    });
+    var box2 = document.getElementById('chartOverallStep'); loadingState(box2);
+    fetchCategoryByYear('step_achieved', filters, { catOrder: ['0', '1', '2', '3', '4', '5'] }).then(function (b) {
+      drawStackedBars100(box2, b, { labelFn: function (k) { return labelFor('step_achieved', k); }, label: 'Overall step by year' });
+    });
+    var box3 = document.getElementById('chartFloorAreaAvg'); loadingState(box3);
+    fetchAvgByYear('HEATEDFLOORAREA', filters).then(function (rows) {
+      drawAvgByYearBars(box3, rows, { key: 'avg', valueFmt: fmt0, unit: 'm²', label: 'Avg floor area by year' });
+    });
+  }
+
+  function renderAirtightness() {
+    var filters = currentFilters();
+    fetchAvgByYear('rounded_ach', filters).then(function (rows) {
+      var last = rows[rows.length - 1];
+      document.getElementById('kpiAch').textContent = last ? fmt1(last.avg) : '—';
+      drawAvgByYearBars(document.getElementById('chartAchAvg'), rows, { key: 'avg', valueFmt: fmt1, unit: 'ACH50', label: 'Avg ACH50 by year' });
+    });
+    loadingState(document.getElementById('chartAchStep'));
+    fetchCategoryByYear('ach_step', filters, { catOrder: ['0', '1', '2', '3', '4', '5'] }).then(function (b) {
+      drawStackedBars100(document.getElementById('chartAchStep'), b, { labelFn: function (k) { return labelFor('ach_step', k); }, label: 'Airtightness step by year' });
+    });
+    loadingState(document.getElementById('chartNlaAvg'));
+    fetchAvgByYear('NLA', filters).then(function (rows) { drawAvgByYearBars(document.getElementById('chartNlaAvg'), rows, { key: 'avg', valueFmt: fmt1, label: 'Avg NLA by year' }); });
+    loadingState(document.getElementById('chartNlrAvg'));
+    fetchAvgByYear('calc_nlr', filters).then(function (rows) { drawAvgByYearBars(document.getElementById('chartNlrAvg'), rows, { key: 'avg', valueFmt: fmt1, label: 'Avg NLR by year' }); });
+  }
+
+  function renderMeui() {
+    var filters = currentFilters();
+    fetchAvgByYear('calculated_meui', filters).then(function (rows) {
+      var last = rows[rows.length - 1];
+      document.getElementById('kpiMeui').textContent = last ? fmt1(last.avg) : '—';
+      drawAvgByYearBars(document.getElementById('chartMeuiAvg'), rows, { key: 'avg', valueFmt: fmt1, unit: 'kWh/m²/yr', label: 'Avg MEUI by year' });
+    });
+    loadingState(document.getElementById('chartMeuiStep'));
+    fetchCategoryByYear('meui_step_achieved', filters, { catOrder: ['0', '1', '2', '3', '4', '5'] }).then(function (b) {
+      drawStackedBars100(document.getElementById('chartMeuiStep'), b, { labelFn: function (k) { return labelFor('meui_step_achieved', k); }, label: 'MEUI step by year' });
+    });
+    loadingState(document.getElementById('chartMeuiImpAvg'));
+    fetchAvgByYear('calculated_meui_pct_improvement', filters).then(function (rows) {
+      drawAvgByYearBars(document.getElementById('chartMeuiImpAvg'), rows, { key: 'avg', valueFmt: function (n) { return fmt1(n) + '%'; }, label: 'Avg MEUI % improvement by year' });
+    });
+  }
+
+  function renderTedi() {
+    var filters = currentFilters();
+    fetchAvgByYear('calc_tedi', filters).then(function (rows) {
+      var last = rows[rows.length - 1];
+      document.getElementById('kpiTedi').textContent = last ? fmt1(last.avg) : '—';
+      drawAvgByYearBars(document.getElementById('chartTediAvg'), rows, { key: 'avg', valueFmt: fmt1, unit: 'kWh/m²/yr', label: 'Avg TEDI by year' });
+    });
+    loadingState(document.getElementById('chartTediStep'));
+    fetchCategoryByYear('tedi_step_achieved', filters, { catOrder: ['0', '1', '2', '3', '4', '5'] }).then(function (b) {
+      drawStackedBars100(document.getElementById('chartTediStep'), b, { labelFn: function (k) { return labelFor('tedi_step_achieved', k); }, label: 'TEDI step by year' });
+    });
+    loadingState(document.getElementById('chartTediImpAvg'));
+    fetchAvgByYear('calc_tedi_pct_imp', filters).then(function (rows) {
+      drawAvgByYearBars(document.getElementById('chartTediImpAvg'), rows, { key: 'avg', valueFmt: function (n) { return fmt1(n) + '%'; }, label: 'Avg TEDI % improvement by year' });
+    });
+  }
+
+  function renderEmissions() {
+    var filters = currentFilters();
+    fetchAvgByYear('ghg_kg', filters).then(function (rows) {
+      var last = rows[rows.length - 1];
+      document.getElementById('kpiGhg').textContent = last ? fmt0(last.avg) : '—';
+      drawAvgByYearBars(document.getElementById('chartGhgAvg'), rows, { key: 'avg', valueFmt: fmt0, unit: 'kg CO2e/yr', label: 'Avg GHGs by year' });
+    });
+    loadingState(document.getElementById('chartElStep'));
+    fetchCategoryByYear('el_achieved', filters).then(function (b) {
+      drawStackedBars100(document.getElementById('chartElStep'), b, { labelFn: function (k) { return labelFor('el_achieved', k); }, label: 'Emissions level by year' });
+    });
+    loadingState(document.getElementById('chartFossilFuel'));
+    fetchCategoryByYear('has_gas', filters, { catOrder: ['Yes', 'No'] }).then(function (b) {
+      drawStackedBars100(document.getElementById('chartFossilFuel'), b, { label: 'Fossil fuel system by year' });
+    });
+  }
+
+  function renderHeating() {
+    var filters = currentFilters();
+    loadingState(document.getElementById('chartHeatPumpByYear'));
+    fetchCategoryByYear('has_heat_pump', filters, { catOrder: ['Yes', 'No'] }).then(function (b) {
+      drawStackedBars100(document.getElementById('chartHeatPumpByYear'), b, { label: 'Heat pump adoption by year' });
+    });
+    loadingState(document.getElementById('chartCoolingByYear'));
+    fetchCategoryByYear('has_cooling', filters, { catOrder: ['Yes', 'No'] }).then(function (b) {
+      drawStackedBars100(document.getElementById('chartCoolingByYear'), b, { label: 'Cooling adoption by year' });
+    });
+    loadingState(document.getElementById('chartHeatingSystem'));
+    fetchCategoryByYear('primary_heating_system', filters).then(function (b) {
+      drawStackedBars100(document.getElementById('chartHeatingSystem'), b, { label: 'Primary heating system by year' });
+    });
+    loadingState(document.getElementById('chartHeatingFuel'));
+    fetchCategoryByYear('primary_space_heating_fuel', filters).then(function (b) {
+      drawStackedBars100(document.getElementById('chartHeatingFuel'), b, { label: 'Primary heating fuel by year' });
+    });
+  }
+
+  function currentComparisonMetric() {
+    var sel = document.getElementById('comparisonMetric');
+    return METRICS.filter(function (m) { return m.key === sel.value; })[0] || METRICS[0];
+  }
+  function renderComparisons() {
+    var metric = currentComparisonMetric();
+    var box1 = document.getElementById('chartProvinceComparison'); loadingState(box1);
+    fetchProvinceComparison(metric.key).then(function (rows) {
+      drawHBars(box1, rows, { valueFmt: metric.fmt, label: 'Province comparison: ' + metric.label });
+    });
+    var box2 = document.getElementById('chartDistribution'); loadingState(box2);
+    document.getElementById('distributionNote').textContent =
+      'Spread of ' + metric.label + ' across a sample of up to ' + MAX_SAMPLE_ROWS.toLocaleString() + ' matching homes, not just the yearly average.';
+    fetchSample(metric.key, currentFilters()).then(function (values) {
+      drawHistogram(box2, values, { valueFmt: metric.fmt, label: 'Distribution: ' + metric.label });
+    });
+  }
+
+  function currentMapMetric() {
+    var sel = document.getElementById('mapMetric');
+    return METRICS.filter(function (m) { return m.key === sel.value; })[0] || METRICS[0];
+  }
+  var canadaGeo = null;
+  function renderMap() {
+    var metric = currentMapMetric();
+    var el = document.getElementById('chartMap'), legendEl = document.getElementById('mapLegend');
+    loadingState(el);
+    var geoPromise = canadaGeo ? Promise.resolve(canadaGeo) : fetch('canada-provinces.json').then(function (r) { return r.json(); }).then(function (g) { canadaGeo = g; return g; });
+    Promise.all([geoPromise, fetchProvinceComparison(metric.key)]).then(function (res) {
+      var geo = res[0], rows = res[1];
+      var byProvince = {};
+      rows.forEach(function (r) { byProvince[r.province] = { avg: r.avg, n: r.n }; });
+      drawChoropleth(el, legendEl, geo, byProvince, { valueFmt: metric.fmt, label: 'Map: ' + metric.label });
+    });
+  }
+
+  var TAB_RENDERERS = {
+    overview: renderOverview, airtightness: renderAirtightness, meui: renderMeui, tedi: renderTedi,
+    emissions: renderEmissions, heating: renderHeating, comparisons: renderComparisons, map: renderMap
+  };
+  var renderedTabs = {};
+
+  function renderActiveTab(force) {
+    var activeBtn = document.querySelector('.tab-btn.active');
+    var tab = activeBtn ? activeBtn.getAttribute('data-tab') : 'overview';
+    if (force) renderedTabs = {};
+    if (renderedTabs[tab]) return;
+    renderedTabs[tab] = true;
+    (TAB_RENDERERS[tab] || function () {})();
+  }
+
+  // ---- filter + tab wiring ----
+  function populateSelect(el, options, selected) {
+    el.innerHTML = '';
+    options.forEach(function (opt) {
+      var o = document.createElement('option'); o.value = opt[0]; o.textContent = opt[1];
+      if (opt[0] === selected) o.selected = true;
+      el.appendChild(o);
+    });
+  }
+
+  function onFiltersChanged() {
+    clearCache();
+    renderedTabs = {};
+    renderActiveTab();
+    updateSubtitle();
+  }
+
+  function updateSubtitle() {
+    var scope = state.province ? PROVINCE_NAME[state.province] : 'All of Canada';
+    document.getElementById('subtitle').textContent =
+      scope + ' · ' + yearLabel(state.yearFrom) + '–' + yearLabel(state.yearTo) +
+      (state.evalType ? ' · filtered by evaluation type' : '');
+  }
+
+  function initFilters() {
+    populateSelect(document.getElementById('provinceFilter'), PROVINCES, state.province);
+    document.getElementById('provinceFilter').addEventListener('change', function (e) { state.province = e.target.value; onFiltersChanged(); refreshScopePills(); });
+    document.getElementById('evalTypeFilter').addEventListener('change', function (e) { state.evalType = e.target.value; onFiltersChanged(); });
+
+    var buildingTypes = [['', 'All building types'], ['Single Detached', 'Single detached'], ['Multi-unit: Row/townhouse', 'Row / townhouse'], ['Multi-unit: Whole building', 'Multi-unit (whole building)'], ['Multi-unit: Individual unit', 'Multi-unit (individual unit)']];
+    populateSelect(document.getElementById('buildingTypeFilter'), buildingTypes, '');
+    document.getElementById('buildingTypeFilter').addEventListener('change', function (e) { state.buildingType = e.target.value; onFiltersChanged(); });
+
+    var climateZones = [['', 'All climate zones']]; for (var cz = 4; cz <= 8; cz++) climateZones.push([String(cz), 'Zone ' + cz]);
+    populateSelect(document.getElementById('climateZoneFilter'), climateZones, '');
+    document.getElementById('climateZoneFilter').addEventListener('change', function (e) { state.climateZone = e.target.value; onFiltersChanged(); });
+
+    var years = []; for (var y = MIN_YEAR; y <= MAX_YEAR; y++) years.push([String(y), yearLabel(y)]);
+    populateSelect(document.getElementById('yearFromFilter'), years, String(state.yearFrom));
+    populateSelect(document.getElementById('yearToFilter'), years, String(state.yearTo));
+    document.getElementById('yearFromFilter').addEventListener('change', function (e) { state.yearFrom = Number(e.target.value); onFiltersChanged(); });
+    document.getElementById('yearToFilter').addEventListener('change', function (e) { state.yearTo = Number(e.target.value); onFiltersChanged(); });
+
+    document.getElementById('resetFilters').addEventListener('click', function () {
+      state = { province: 'BC', evalType: '', buildingType: '', climateZone: '', yearFrom: MIN_YEAR, yearTo: MAX_YEAR };
+      document.getElementById('provinceFilter').value = 'BC';
+      document.getElementById('evalTypeFilter').value = '';
+      document.getElementById('buildingTypeFilter').value = '';
+      document.getElementById('climateZoneFilter').value = '';
+      document.getElementById('yearFromFilter').value = String(MIN_YEAR);
+      document.getElementById('yearToFilter').value = String(MAX_YEAR);
+      onFiltersChanged(); refreshScopePills();
+    });
+
+    populateSelect(document.getElementById('comparisonMetric'), METRICS.map(function (m) { return [m.key, m.label]; }), METRICS[0].key);
+    document.getElementById('comparisonMetric').addEventListener('change', function () { renderedTabs.comparisons = false; renderActiveTab(); });
+    populateSelect(document.getElementById('mapMetric'), METRICS.map(function (m) { return [m.key, m.label]; }), METRICS[0].key);
+    document.getElementById('mapMetric').addEventListener('change', function () { renderedTabs.map = false; renderActiveTab(); });
+  }
+
+  var SCOPE_PILLS = [['BC', 'British Columbia'], ['', 'All of Canada'], ['ON', 'Ontario'], ['QC', 'Quebec'], ['AB', 'Alberta']];
+  function refreshScopePills() {
+    var row = document.getElementById('scopePillRow');
+    row.innerHTML = '';
+    SCOPE_PILLS.forEach(function (p) {
+      var btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'scope-pill' + (state.province === p[0] ? ' active' : '');
+      btn.textContent = p[1];
+      btn.addEventListener('click', function () {
+        state.province = p[0];
+        document.getElementById('provinceFilter').value = p[0];
+        onFiltersChanged(); refreshScopePills();
+      });
+      row.appendChild(btn);
+    });
+  }
+
+  function initTabs() {
+    document.querySelectorAll('.tab-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.querySelectorAll('.tab-btn').forEach(function (b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        var tab = btn.getAttribute('data-tab');
+        document.querySelectorAll('.tab-panel').forEach(function (p) { p.hidden = (p.getAttribute('data-panel') !== tab); });
+        renderActiveTab();
+      });
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    initFilters();
+    initTabs();
+    refreshScopePills();
+    updateSubtitle();
+    renderActiveTab();
+  });
+})();

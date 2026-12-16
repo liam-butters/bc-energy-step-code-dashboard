@@ -31,15 +31,17 @@ const ALLOWED_FILTERS: Record<string, { column: string; type: "string" | "number
 // Columns that may be used as a GROUP BY dimension.
 const ALLOWED_GROUP_BY = new Set([
   "PROVINCE", "eval_type", "source_year", "BUILDINGTYPE", "house_type",
-  "city", "climate_zone", "has_gas", "has_heat_pump", "is_dual_fuel",
-  "primary_heating_system", "step_achieved", "tedi_size_bucket",
+  "city", "climate_zone", "has_gas", "has_heat_pump", "has_cooling", "is_dual_fuel",
+  "primary_heating_system", "primary_space_heating_fuel", "step_achieved",
+  "tedi_size_bucket", "ach_step", "meui_step_achieved", "tedi_step_achieved",
+  "el_achieved",
 ]);
 
 // Numeric columns that may be averaged/aggregated.
 const ALLOWED_METRICS = new Set([
   "ghg_kg", "ghgs_stepcode", "calculated_meui", "MEUI", "calc_tedi", "TEDI",
   "rounded_ach", "calc_nlr", "NLA", "calculated_meui_pct_improvement",
-  "step_achieved", "HEATEDFLOORAREA", "FLOORAREA",
+  "calc_tedi_pct_imp", "step_achieved", "HEATEDFLOORAREA", "FLOORAREA",
 ]);
 
 // Columns returned for mode=rows. Kept to a sane, documented subset rather

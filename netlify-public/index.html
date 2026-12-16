@@ -1,8 +1,174 @@
 <!doctype html>
-<html>
-<head><meta charset="utf-8"><title>NRCan dashboard backend</title></head>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ecology National Energy Dashboard</title>
+<meta name="description" content="Canada-wide residential energy evaluation data (HOT2000/EnerGuide), filterable by province, year and building type.">
+<link rel="stylesheet" href="styles.css">
+</head>
 <body>
-<p>This Netlify site hosts the query backend only (see /.netlify/functions/query).
-The actual dashboard UI is still served separately via GitHub Pages.</p>
+
+<header class="masthead">
+  <span class="eyebrow">Ecology Energy Management</span>
+  <h1>National Energy <span class="accent">Evaluation</span> Dashboard</h1>
+  <p class="subtitle" id="subtitle">Loading…</p>
+</header>
+
+<div class="contact-banner">
+  <span>Contact <a href="mailto:liam@ecologyconsulting.ca">Liam Butters</a> for more information about this data.</span>
+  <a href="METHODOLOGY.md">Methodology</a>
+</div>
+
+<div class="scope-pill-row" id="scopePillRow" aria-label="Quick region scope">
+  <!-- populated by app.js -->
+</div>
+
+<div class="filters">
+  <label>Province / territory
+    <select id="provinceFilter" aria-label="Province filter"></select>
+  </label>
+  <label>Evaluation type
+    <select id="evalTypeFilter" aria-label="Evaluation type">
+      <option value="">All evaluation types</option>
+      <option value="N">New construction (as-built)</option>
+      <option value="P">New construction (plan)</option>
+      <option value="D">Existing home (pre-retrofit)</option>
+      <option value="E">Existing home (post-retrofit)</option>
+    </select>
+  </label>
+  <label>Building type
+    <select id="buildingTypeFilter" aria-label="Building type"></select>
+  </label>
+  <label>Climate zone
+    <select id="climateZoneFilter" aria-label="Climate zone"></select>
+  </label>
+  <label>Year from
+    <select id="yearFromFilter" aria-label="Year from"></select>
+  </label>
+  <label>to
+    <select id="yearToFilter" aria-label="Year to"></select>
+  </label>
+  <button class="reset-btn" id="resetFilters" type="button">Reset filters</button>
+</div>
+
+<nav class="tabs" id="tabNav">
+  <button class="tab-btn active" data-tab="overview">Overview</button>
+  <button class="tab-btn" data-tab="airtightness">Airtightness</button>
+  <button class="tab-btn" data-tab="meui">MEUI</button>
+  <button class="tab-btn" data-tab="tedi">TEDI</button>
+  <button class="tab-btn" data-tab="emissions">Emissions</button>
+  <button class="tab-btn" data-tab="heating">Heating &amp; cooling</button>
+  <button class="tab-btn" data-tab="comparisons">Comparisons</button>
+  <button class="tab-btn" data-tab="map">Map</button>
+</nav>
+
+<section id="tab-overview" class="tab-panel" data-panel="overview">
+  <div class="chart-row">
+    <div class="chart-card wide"><h3>Entries by year</h3><div class="chart-box" id="chartEntryCount"></div><p class="chart-note">Number of home energy evaluations matching the current filters, by year.</p></div>
+  </div>
+  <div class="chart-row">
+    <div class="chart-card wide"><h3>Overall Step Code achieved, by year</h3><div class="chart-box" id="chartOverallStep"></div><p class="chart-note">% of homes in that year at each overall BC Energy Step Code step (where applicable to the selected scope).</p></div>
+  </div>
+  <div class="chart-row">
+    <div class="chart-card wide"><h3>Avg. heated floor area, by year (m²)</h3><div class="chart-box" id="chartFloorAreaAvg"></div></div>
+  </div>
+</section>
+
+<section id="tab-airtightness" class="tab-panel" data-panel="airtightness" hidden>
+  <div class="kpi-row"><div class="kpi-card"><span class="kpi-label">Avg. airtightness, current filters</span><span class="kpi-value" id="kpiAch">—</span><span class="kpi-unit">ACH50</span></div></div>
+  <div class="chart-row">
+    <div class="chart-card"><h3>Airtightness step achieved, by year</h3><div class="chart-box" id="chartAchStep"></div><p class="chart-note">% of homes in that year at each airtightness step.</p></div>
+    <div class="chart-card"><h3>Avg. ACH50 by year</h3><div class="chart-box" id="chartAchAvg"></div></div>
+  </div>
+  <div class="chart-row">
+    <div class="chart-card"><h3>Avg. NLA by year</h3><div class="chart-box" id="chartNlaAvg"></div><p class="chart-note">Normalized Leakage Area.</p></div>
+    <div class="chart-card"><h3>Avg. NLR by year</h3><div class="chart-box" id="chartNlrAvg"></div><p class="chart-note">Normalized Leakage Rate.</p></div>
+  </div>
+</section>
+
+<section id="tab-meui" class="tab-panel" data-panel="meui" hidden>
+  <div class="kpi-row"><div class="kpi-card"><span class="kpi-label">Avg. MEUI, current filters</span><span class="kpi-value" id="kpiMeui">—</span><span class="kpi-unit">kWh/m²/yr</span></div></div>
+  <div class="chart-row">
+    <div class="chart-card"><h3>Avg. MEUI by year</h3><div class="chart-box" id="chartMeuiAvg"></div></div>
+    <div class="chart-card"><h3>MEUI step achieved, by year</h3><div class="chart-box" id="chartMeuiStep"></div><p class="chart-note">% of homes in that year at each MEUI step.</p></div>
+  </div>
+  <div class="chart-row">
+    <div class="chart-card wide"><h3>Avg. MEUI % improvement, by year</h3><div class="chart-box" id="chartMeuiImpAvg"></div><p class="chart-note">% improvement over the CSA F280 reference house.</p></div>
+  </div>
+</section>
+
+<section id="tab-tedi" class="tab-panel" data-panel="tedi" hidden>
+  <div class="kpi-row"><div class="kpi-card"><span class="kpi-label">Avg. TEDI, current filters</span><span class="kpi-value" id="kpiTedi">—</span><span class="kpi-unit">kWh/m²/yr</span></div></div>
+  <div class="chart-row">
+    <div class="chart-card"><h3>Avg. TEDI by year</h3><div class="chart-box" id="chartTediAvg"></div></div>
+    <div class="chart-card"><h3>TEDI step achieved, by year</h3><div class="chart-box" id="chartTediStep"></div><p class="chart-note">% of homes in that year at each TEDI step.</p></div>
+  </div>
+  <div class="chart-row">
+    <div class="chart-card wide"><h3>Avg. TEDI % improvement, by year</h3><div class="chart-box" id="chartTediImpAvg"></div><p class="chart-note">% improvement over the CSA F280 reference house.</p></div>
+  </div>
+</section>
+
+<section id="tab-emissions" class="tab-panel" data-panel="emissions" hidden>
+  <div class="kpi-row">
+    <div class="kpi-card"><span class="kpi-label">Avg. GHGs, current filters</span><span class="kpi-value" id="kpiGhg">—</span><span class="kpi-unit">kg CO2e/yr</span></div>
+  </div>
+  <div class="chart-row">
+    <div class="chart-card"><h3>Avg. GHGs, by year</h3><div class="chart-box" id="chartGhgAvg"></div></div>
+    <div class="chart-card"><h3>Emissions Level achieved, by year</h3><div class="chart-box" id="chartElStep"></div><p class="chart-note">% of homes in that year at each Emissions Level (EL).</p></div>
+  </div>
+  <div class="chart-row">
+    <div class="chart-card wide"><h3>Fossil fuel burning system, by year</h3><div class="chart-box" id="chartFossilFuel"></div><p class="chart-note">Has a natural gas, propane or oil furnace, water heater, or supplementary heating/fireplace.</p></div>
+  </div>
+</section>
+
+<section id="tab-heating" class="tab-panel" data-panel="heating" hidden>
+  <div class="chart-row">
+    <div class="chart-card"><h3>Heat pump adoption, by year</h3><div class="chart-box" id="chartHeatPumpByYear"></div></div>
+    <div class="chart-card"><h3>Cooling adoption, by year</h3><div class="chart-box" id="chartCoolingByYear"></div></div>
+  </div>
+  <div class="chart-row">
+    <div class="chart-card"><h3>Primary heating system, by year</h3><div class="chart-box" id="chartHeatingSystem"></div></div>
+    <div class="chart-card"><h3>Primary heating fuel, by year</h3><div class="chart-box" id="chartHeatingFuel"></div></div>
+  </div>
+</section>
+
+<section id="tab-comparisons" class="tab-panel" data-panel="comparisons" hidden>
+  <div class="filters" style="margin-bottom:16px;">
+    <label>Metric
+      <select id="comparisonMetric" aria-label="Comparison metric"></select>
+    </label>
+  </div>
+  <div class="chart-row">
+    <div class="chart-card wide"><h3>Province / territory comparison</h3><div class="chart-box" id="chartProvinceComparison"></div><p class="chart-note">Ranked average of the selected metric, by province/territory, under the current filters (province filter itself is ignored here).</p></div>
+  </div>
+  <div class="chart-row">
+    <div class="chart-card wide"><h3>Distribution across homes</h3><div class="chart-box" id="chartDistribution"></div><p class="chart-note" id="distributionNote">Spread of the selected metric across individual homes (sampled), not just the yearly average.</p></div>
+  </div>
+</section>
+
+<section id="tab-map" class="tab-panel" data-panel="map" hidden>
+  <div class="filters" style="margin-bottom:16px;">
+    <label>Metric
+      <select id="mapMetric" aria-label="Map metric"></select>
+    </label>
+  </div>
+  <div class="chart-card wide">
+    <h3>Canada by province / territory</h3>
+    <div class="map-wrap">
+      <div class="map-svg-box" id="chartMap"></div>
+      <div class="map-legend-box" id="mapLegend"></div>
+    </div>
+    <p class="chart-note">Province-level only — FSA-level detail is out of scope to respect NRCan's own small-cell suppression.</p>
+  </div>
+</section>
+
+<footer>
+  Built from the NRCan EnerGuide Rating System open dataset (HOT2000 evaluations), Canada-wide, 2016–present.
+  <div class="licence-line">Contains information licensed under the Open Government Licence – Canada.</div>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
