@@ -106,6 +106,141 @@ function buildCustomGhgExpr(params: URLSearchParams, perArea: boolean) {
   return { expr, args };
 }
 
+// mode=aggregate fast path. national_homes is 2.4M rows x 220 columns;
+// AVG/MIN/MAX over any column not covered by a covering index forces
+// SQLite to fetch the full wide row for every matching record (measured:
+// ~60s for a 189k-row single-province AVG with only the group column
+// indexed, vs ~19ms once a 2-column covering index exists). Indexing every
+// metric x group_by combination the dashboard uses would cost a few hundred
+// MB and ~24M extra rows-written (each full-table index build writes one
+// row per table row) - both scarce on Turso's free/low tiers - so instead
+// these three tiny pre-aggregated tables cover every *unfiltered*
+// group_by/metric combination app.js actually requests, rebuilt from
+// scratch (a handful of rows written, not millions) alongside the rest of
+// the pipeline at each twice-yearly data refresh - see build_national.py /
+// add_stepcode_columns.py, which must create agg_by_year, agg_by_province
+// and agg_by_category after any national_homes rebuild. A *filtered*
+// request, or any group_by/metric pair not covered here, falls through to
+// the direct query below unchanged (slow, but correct, and rare relative to
+// the default unfiltered dashboard load this exists to fix).
+const YEAR_METRIC_COLS: Record<string, string> = {
+  HEATEDFLOORAREA: "heatedfloorarea",
+  rounded_ach: "rounded_ach",
+  NLA: "nla",
+  calculated_nlr: "calculated_nlr",
+  calculated_meui: "calculated_meui",
+  calculated_meui_pct_improvement: "calculated_meui_pct_improvement",
+  calculated_tedi: "calculated_tedi",
+  calculated_tedi_pct_imp: "calculated_tedi_pct_imp",
+  ghg_kg: "ghg_kg",
+  calculated_ghgi: "calculated_ghgi",
+};
+const PROVINCE_METRIC_COLS: Record<string, string> = {
+  ghg_kg: "ghg_kg",
+  calculated_ghgi: "calculated_ghgi",
+  calculated_meui: "calculated_meui",
+  calculated_tedi: "calculated_tedi",
+  rounded_ach: "rounded_ach",
+  HEATEDFLOORAREA: "heatedfloorarea",
+  step_achieved: "step_achieved",
+};
+const CATEGORY_DIMS = new Set([
+  "step_achieved", "ach_step", "meui_step_achieved", "tedi_step_achieved", "el_achieved",
+  "has_gas", "has_heat_pump", "has_cooling", "primary_heating_system", "primary_space_heating_fuel",
+]);
+
+async function fetchSimpleMetric(
+  client: ReturnType<typeof createClient>,
+  table: string,
+  keyCol: string,
+  suffix: string,
+) {
+  const result = await client.execute(
+    `SELECT "${keyCol}" AS group_value, n, avg_${suffix} AS avg_value, min_${suffix} AS min_value, max_${suffix} AS max_value ` +
+      `FROM ${table} ORDER BY group_value`,
+  );
+  return result.rows;
+}
+
+// Returns rows in the same shape as the direct-query aggregate path, or
+// null when this (group_by, metric) combination isn't covered by a summary
+// table - the caller falls back to querying national_homes directly.
+async function tryFastAggregate(
+  client: ReturnType<typeof createClient>,
+  groupBy: string | null,
+  metric: string,
+  params: URLSearchParams,
+) {
+  // Category discovery: app.js's fetchCategoryByYear always asks for
+  // metric=HEATEDFLOORAREA when discovering the distinct values under one
+  // of the 10 category dimensions (the per-category-by-year breakdown that
+  // follows is a *filtered* source_year query per value, which isn't
+  // covered here and falls back to the slow path).
+  if (groupBy && CATEGORY_DIMS.has(groupBy) && metric === "HEATEDFLOORAREA") {
+    const result = await client.execute({
+      sql:
+        "SELECT dimension_value AS group_value, n, avg_heatedfloorarea AS avg_value, " +
+        "min_heatedfloorarea AS min_value, max_heatedfloorarea AS max_value " +
+        "FROM agg_by_category WHERE dimension_name = ? ORDER BY group_value",
+      args: [groupBy],
+    });
+    return result.rows;
+  }
+
+  if (groupBy !== "source_year" && groupBy !== "PROVINCE") return null;
+  const table = groupBy === "source_year" ? "agg_by_year" : "agg_by_province";
+  const keyCol = groupBy === "source_year" ? "source_year" : "PROVINCE";
+
+  if (metric === "ghgs_custom" || metric === "ghgi_custom") {
+    const efKeys = ["ef_elec", "ef_gas", "ef_propane", "ef_oil"] as const;
+    const anyOverride = efKeys.some((k) => {
+      const raw = params.get(k);
+      return raw !== null && raw !== "" && !Number.isNaN(Number(raw));
+    });
+    if (metric === "ghgi_custom") {
+      // Per-area intensity is an AVERAGE OF PER-ROW RATIOS (GHGs_i /
+      // area_i), not sum(GHGs)/sum(area) - that quantity can't be derived
+      // from these sums without silently changing the number from what
+      // mode=rows (or the direct query) would report for the same factors.
+      // Only safe to serve from the summary table in the no-override case,
+      // where it's exactly calculated_ghgi under another name.
+      if (!anyOverride) return fetchSimpleMetric(client, table, keyCol, "calculated_ghgi");
+      return null;
+    }
+    // ghgs_custom is AVG(per-row GHGs) across the group - exact from sums,
+    // since it's linear in each row's own energy values. The one subtlety:
+    // when ef_elec isn't overridden, each row's own elec_ef_default_gj
+    // (which varies by province) applies - sum_default_elec_ghgs is
+    // precomputed as SUM(energy_elec_gj * elec_ef_default_gj) specifically
+    // so this stays exact even for agg_by_year, where a single year spans
+    // every province's different default.
+    const rawElec = params.get("ef_elec");
+    const elecOverride =
+      rawElec === null || rawElec === "" || Number.isNaN(Number(rawElec)) ? null : Number(rawElec);
+    const ef = {
+      gas: customFactorOrDefault(params.get("ef_gas"), DEFAULT_EMISSIONS_FACTORS.gas),
+      propane: customFactorOrDefault(params.get("ef_propane"), DEFAULT_EMISSIONS_FACTORS.propane),
+      oil: customFactorOrDefault(params.get("ef_oil"), DEFAULT_EMISSIONS_FACTORS.oil),
+    };
+    const elecExpr = elecOverride !== null ? "sum_energy_elec_gj * ?" : "sum_default_elec_ghgs";
+    const elecArgs: number[] = elecOverride !== null ? [elecOverride] : [];
+    const result = await client.execute({
+      sql:
+        `SELECT "${keyCol}" AS group_value, n, ` +
+        `((${elecExpr}) + sum_energy_gas_gj * ? + sum_energy_propane_gj * ? + sum_energy_oil_gj * ?) / n AS avg_value, ` +
+        "NULL AS min_value, NULL AS max_value " +
+        `FROM ${table} ORDER BY group_value`,
+      args: [...elecArgs, ef.gas, ef.propane, ef.oil],
+    });
+    return result.rows;
+  }
+
+  const colsMap = groupBy === "source_year" ? YEAR_METRIC_COLS : PROVINCE_METRIC_COLS;
+  const suffix = colsMap[metric];
+  if (!suffix) return null;
+  return fetchSimpleMetric(client, table, keyCol, suffix);
+}
+
 const MAX_ROWS = 500;
 const DEFAULT_ROWS = 100;
 
@@ -158,6 +293,13 @@ export default async (req: Request) => {
       const metric = params.get("metric") || "ghg_kg";
       if (groupBy && !ALLOWED_GROUP_BY.has(groupBy)) {
         return Response.json({ error: `group_by not allowed: ${groupBy}` }, { status: 400 });
+      }
+
+      // Unfiltered requests for a combination one of the summary tables
+      // covers skip the direct query entirely - see tryFastAggregate above.
+      if (where === "") {
+        const fast = await tryFastAggregate(client, groupBy, metric, params);
+        if (fast) return Response.json(fast);
       }
 
       // "ghgs_custom" / "ghgi_custom" recompute GHGs (or GHGs/area) from the
