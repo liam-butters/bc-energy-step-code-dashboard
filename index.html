@@ -367,11 +367,11 @@
       <div class="kpi-card"><span class="kpi-label" id="kpiGhgIntensityLabel">Avg. GHG intensity, current filters</span><span class="kpi-value" id="kpiGhgIntensity">—</span><span class="kpi-unit">kg CO2e/m²/yr</span></div>
     </div>
     <div class="chart-row">
-      <div class="chart-card"><h3>Avg. GHGs, by year</h3><div class="chart-box" id="chartGhgAvg"></div></div>
+      <div class="chart-card"><h3>GHGs, by year</h3><div class="chart-box" id="chartGhgAvg"></div><p class="chart-note">Split into all-electric vs. has-gas homes, each shown as both mean and median - pooling the two groups together (as the Statistic filter above would) is misleading, since GHGs are strongly bimodal between them.</p></div>
       <div class="chart-card"><h3>Emissions Level achieved, by year</h3><div class="chart-box" id="chartElStep"></div><p class="chart-note">% of homes in that year at each Emissions Level (EL).</p></div>
     </div>
     <div class="chart-row">
-      <div class="chart-card wide"><h3>Avg. GHG intensity by year</h3><div class="chart-box" id="chartGhgIntensityAvg"></div><p class="chart-note">GHGs per unit heated floor area.</p></div>
+      <div class="chart-card wide"><h3>GHG intensity by year</h3><div class="chart-box" id="chartGhgIntensityAvg"></div><p class="chart-note">GHGs per unit heated floor area. Split into all-electric vs. has-gas homes, each shown as both mean and median - pooling the two groups together (as the Statistic filter above would) is misleading, since GHG intensity is strongly bimodal between them.</p></div>
     </div>
     <div class="chart-row">
       <div class="chart-card wide"><h3>Fossil fuel burning system, by year</h3><div class="chart-box" id="chartFossilFuel"></div><p class="chart-note">Has a natural gas, propane or oil furnace, water heater, or supplementary heating/fireplace.</p></div>
@@ -567,7 +567,13 @@
     var clTotal = Object.keys(cl).reduce(function (a, k) { return a + cl[k]; }, 0);
     return {
       count: agg.count,
-      avgMEUI: numAgg.avg.meui, avgTEDI: numAgg.avg.tedi, avgACH: numAgg.avg.ach, avgGHG: numAgg.avg.ghg, avgGhgIntensity: numAgg.avg.ghg_intensity,
+      // avgGHG/avgGhgIntensity deliberately always come from agg (mean), never
+      // numAgg - GHGs/GHG intensity are too bimodal (fossil-fuel-heated vs.
+      // all-electric homes) for median to be a meaningful summary, so these
+      // two metrics ignore the Statistic filter entirely (see also the
+      // chartGhgAvg/chartGhgIntensityAvg and kpiGhgLabel/kpiGhgIntensityLabel
+      // exclusions below).
+      avgMEUI: numAgg.avg.meui, avgTEDI: numAgg.avg.tedi, avgACH: numAgg.avg.ach, avgGHG: agg.avg.ghg, avgGhgIntensity: agg.avg.ghg_intensity,
       pctHeatPump: hpTotal ? 100 * (hp['Heat Pump'] || 0) / hpTotal : null,
       pctCooled: clTotal ? 100 * (cl['Cooled'] || 0) / clTotal : null
     };
@@ -633,6 +639,55 @@
   }
 
   function yearTrend() { return state.stat === 'median' ? computeYearTrendMedian() : computeYearTrend(); }
+
+  var FUEL_PRESENT = 'Fossil fuel present';
+  var FUEL_ABSENT = 'No fossil fuel';
+
+  // GHGs/GHG intensity split into "all-electric" vs "has gas" (the existing
+  // fossil_fuel_system category), pooling each matching cell's ghg_by_fuel
+  // data per year - both mean and median, for each group, independently of
+  // the Statistic filter. See the "ghg_by_fuel" comment in extract_data.py's
+  // new_cube() for why: GHGs/GHG intensity are strongly bimodal between
+  // these two groups, so a single pooled stat across both is misleading.
+  function computeYearTrendByFuel(key) {
+    var byYear = {};
+    for (var i = 0; i < RAW.length; i++) {
+      var cell = RAW[i];
+      if (!cellInRange(cell, state)) continue;
+      if (typeof cell.year !== 'number') continue;
+      var acc = byYear[cell.year] || (byYear[cell.year] = {
+        year: cell.year,
+        electricSum: 0, electricCount: 0, electricArr: [],
+        gasSum: 0, gasCount: 0, gasArr: []
+      });
+      var byFuel = cell.ghg_by_fuel || {};
+      var elec = byFuel[FUEL_ABSENT], gas = byFuel[FUEL_PRESENT];
+      if (elec && elec.num && elec.num[key]) {
+        acc.electricSum += elec.num[key][0];
+        acc.electricCount += elec.num[key][1];
+        acc.electricArr = acc.electricArr.concat(elec.median[key] || []);
+      }
+      if (gas && gas.num && gas.num[key]) {
+        acc.gasSum += gas.num[key][0];
+        acc.gasCount += gas.num[key][1];
+        acc.gasArr = acc.gasArr.concat(gas.median[key] || []);
+      }
+    }
+    var out = Object.keys(byYear).map(function (yearStr) {
+      var acc = byYear[yearStr];
+      return {
+        year: acc.year,
+        electricMean: acc.electricCount ? acc.electricSum / acc.electricCount : null,
+        electricMedian: acc.electricArr.length ? medianOf(acc.electricArr.slice().sort(function (a, b) { return a - b; })) : null,
+        electricCount: acc.electricCount,
+        gasMean: acc.gasCount ? acc.gasSum / acc.gasCount : null,
+        gasMedian: acc.gasArr.length ? medianOf(acc.gasArr.slice().sort(function (a, b) { return a - b; })) : null,
+        gasCount: acc.gasCount
+      };
+    });
+    out.sort(function (a, b) { return a.year - b.year; });
+    return out;
+  }
 
   // Rows -> { years, catKeys, rows: [{year, total, segs: [{category, count, pct}]}] }
   // for a 100%-stacked "mix of category, by year" chart.
@@ -837,6 +892,82 @@
     }
   }
 
+  // Grouped (not stacked) bar chart for comparing several independent value
+  // series by year - used only for the GHGs/GHG intensity "by fuel" charts,
+  // where each year shows up to 4 bars (electric mean/median, gas
+  // mean/median) side by side, each its own color, with a legend. Unlike
+  // drawAvgByYearBars (one series, plotted against the global Statistic
+  // filter) this ignores that filter entirely and always shows both stats
+  // for both fuel groups, since the whole point is to make clear they can
+  // diverge from each other.
+  function drawFuelSplitByYearBars(el, yearRows, opts) {
+    opts = opts || {};
+    var width = Math.max(el.clientWidth || 320, 320);
+    var height = 280;
+    var margin = { top: 20, right: 12, bottom: 50, left: 46 };
+    var svg = ensureSvg(el, width, height, opts.label);
+    var series = opts.series; // [{ key, label, color }, ...]
+    var rows = yearRows.filter(function (d) { return series.some(function (s) { return d[s.key] != null; }); });
+    if (!rows.length) { emptyState(svg, width, height); return; }
+    var x = d3.scaleBand().domain(rows.map(function (d) { return String(d.year); })).range([margin.left, width - margin.right]).padding(0.2);
+    var x1 = d3.scaleBand().domain(series.map(function (s) { return s.key; })).range([0, x.bandwidth()]).padding(0.12);
+    var allVals = [];
+    rows.forEach(function (d) { series.forEach(function (s) { if (d[s.key] != null) allVals.push(d[s.key]); }); });
+    var max = d3.max(allVals) || 1;
+    var y = d3.scaleLinear().domain([0, max * 1.18]).nice().range([height - margin.bottom, margin.top]);
+    var g = svg.append('g');
+    g.append('g').selectAll('line').data(y.ticks(4)).join('line')
+      .attr('x1', margin.left).attr('x2', width - margin.right)
+      .attr('y1', function (d) { return y(d); }).attr('y2', function (d) { return y(d); }).style('stroke', 'var(--grid)');
+    g.append('g').attr('transform', 'translate(0,' + (height - margin.bottom) + ')')
+      .call(d3.axisBottom(x).tickSize(0).tickFormat(function (d) { return yearLabel(Number(d)); }))
+      .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('text').style('fill', 'var(--axis)').style('font-size', '0.68rem'); });
+    g.append('g').attr('transform', 'translate(' + margin.left + ',0)')
+      .call(d3.axisLeft(y).ticks(4).tickFormat(function (d) { return opts.valueFmt(d); }))
+      .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('line').remove(); gg.selectAll('text').style('fill', 'var(--axis)').style('font-size', '0.74rem'); });
+
+    var yearGroups = g.selectAll('g.year-col').data(rows).join('g').attr('class', 'year-col')
+      .attr('transform', function (d) { return 'translate(' + x(String(d.year)) + ',0)'; });
+    yearGroups.each(function (yearRow) {
+      var gy = d3.select(this);
+      series.forEach(function (s) {
+        var v = yearRow[s.key];
+        if (v == null) return;
+        var bx = x1(s.key);
+        var rect = gy.append('rect')
+          .attr('x', bx).attr('width', x1.bandwidth())
+          .attr('y', y(v)).attr('height', (height - margin.bottom) - y(v))
+          .attr('rx', 2).style('fill', s.color);
+        rect.on('mousemove', function (event) {
+          var n = s.key.indexOf('electric') === 0 ? yearRow.electricCount : yearRow.gasCount;
+          showTooltip(el, '<b>' + s.label + ', ' + yearLabel(yearRow.year) + '</b><br>' + opts.valueFmt(v) + (opts.unit ? ' ' + opts.unit : '') + ' · ' + fmt0(n) + ' homes', event.clientX, event.clientY);
+        }).on('mouseleave', hideTooltip);
+        // The all-electric/has-gas gap is often 5-10x, which leaves the
+        // electric bars too short to judge by height alone on a shared
+        // linear scale - a rotated value label keeps them individually
+        // readable without resorting to a log scale (which would make bar
+        // area misrepresent the actual ratio between groups).
+        gy.append('text')
+          .attr('x', bx + x1.bandwidth() / 2).attr('y', y(v) - 4)
+          .attr('transform', 'rotate(-90,' + (bx + x1.bandwidth() / 2) + ',' + (y(v) - 4) + ')')
+          .attr('text-anchor', 'start').style('fill', 'var(--fg-muted)').style('font-size', '0.62rem').style('pointer-events', 'none')
+          .text(opts.valueFmt(v));
+      });
+    });
+
+    var legend = svg.append('g').attr('transform', 'translate(' + margin.left + ',' + (height - 14) + ')');
+    var lx = 0;
+    series.forEach(function (s) {
+      var grp = legend.append('g').attr('transform', 'translate(' + lx + ',0)');
+      grp.append('rect').attr('width', 9).attr('height', 9).attr('y', -8).style('fill', s.color).attr('rx', 2);
+      grp.append('text').attr('x', 13).style('fill', 'var(--axis)').style('font-size', '0.72rem').text(s.label);
+      var probe = svg.append('text').style('font-size', '0.72rem').style('visibility', 'hidden').text(s.label);
+      var tw = (probe.node().getComputedTextLength ? probe.node().getComputedTextLength() : s.label.length * 6) + 13 + 18;
+      probe.remove();
+      lx += tw;
+    });
+  }
+
   function drawStackedBars100(el, breakdown, opts) {
     opts = opts || {};
     var labelFn = opts.labelFn || asIs;
@@ -935,17 +1066,26 @@
     var s = computeSummary();
     var yearVerb = state.yearMode === 'entry' ? 'entered' : 'built';
     var statPrefix = state.stat === 'median' ? 'Median' : 'Avg.';
-    ['kpiAchLabel', 'kpiMeuiLabel', 'kpiTediLabel', 'kpiGhgLabel', 'kpiGhgIntensityLabel'].forEach(function (id) {
+    // kpiGhgLabel/kpiGhgIntensityLabel are deliberately excluded here - GHGs
+    // and GHG intensity always show the mean (see computeSummary's
+    // avgGHG/avgGhgIntensity), so their label must always stay "Avg.", even
+    // when the Statistic filter is set to Median.
+    ['kpiAchLabel', 'kpiMeuiLabel', 'kpiTediLabel'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.textContent = el.textContent.replace(/^(Avg\.|Median)/, statPrefix);
     });
     // The "Avg. X, by year" chart cards draw from yearTrend(), which already
     // switches to the median per-home values when the Statistic filter is
     // set to Median - this keeps each card's own heading in sync with that,
-    // the same way the KPI labels above do.
+    // the same way the KPI labels above do. chartGhgAvg/chartGhgIntensityAvg
+    // are deliberately excluded - they draw from computeYearTrendByFuel()
+    // instead (split by all-electric/has-gas, always showing both mean and
+    // median for each - see the emissions tab's own rendering), so their
+    // "GHGs, by year"/"GHG intensity by year" heading has no Avg./Median
+    // prefix to begin with and must never get one added.
     ['chartFloorAreaAvg', 'chartDesignHeatLossAvg', 'chartDesignCoolLoadAvg', 'chartDesignHeatLossPerAreaAvg',
      'chartDesignCoolLoadPerAreaAvg', 'chartAchAvg', 'chartNlaAvg', 'chartNlrAvg', 'chartMeuiAvg', 'chartMeuiImpAvg',
-     'chartTediAvg', 'chartTediImpAvg', 'chartGhgAvg', 'chartGhgIntensityAvg'].forEach(function (id) {
+     'chartTediAvg', 'chartTediImpAvg'].forEach(function (id) {
       var box = document.getElementById(id);
       var h3 = box && box.closest('.chart-card') && box.closest('.chart-card').querySelector('h3');
       if (h3) h3.textContent = h3.textContent.replace(/^(Avg\.|Median)/, statPrefix);
@@ -984,9 +1124,34 @@
       el = document.getElementById('chartTediStep'); if (el) drawStackedBars100(el, computeYearCategoryBreakdown('tedi_step', { order: 'numeric' }), { label: 'TEDI step', labelFn: stepLabel });
       el = document.getElementById('chartTediImpAvg'); if (el) drawAvgByYearBars(el, trend, { key: 'tedi_imp', label: 'Avg TEDI % improvement', valueFmt: function (n) { return fmt1(n * 100); }, unit: '%' });
     } else if (tab === 'emissions') {
-      trend = yearTrend();
-      el = document.getElementById('chartGhgAvg'); if (el) drawAvgByYearBars(el, trend, { key: 'ghg', label: 'Avg GHGs', valueFmt: fmt0, unit: 'kg CO2e/yr' });
-      el = document.getElementById('chartGhgIntensityAvg'); if (el) drawAvgByYearBars(el, trend, { key: 'ghg_intensity', label: 'Avg GHG intensity', valueFmt: fmt1, unit: 'kg CO2e/m²/yr' });
+      // GHGs/GHG intensity deliberately split into all-electric vs. has-gas
+      // groups (see computeYearTrendByFuel) and always show both mean and
+      // median for each, ignoring the Statistic filter entirely - this data
+      // is too bimodal (fossil-fuel-heated vs. all-electric homes) for one
+      // pooled stat to be a meaningful summary. See also the chart-note text
+      // on these two cards and the renderKpis()/computeSummary() exclusions
+      // above.
+      var FUEL_SPLIT_COLORS = { electricMean: '#2f7d6b', electricMedian: '#8fc3b4', gasMean: '#c76b4a', gasMedian: '#e3ab97' };
+      var ghgFuelTrend = computeYearTrendByFuel('ghg');
+      el = document.getElementById('chartGhgAvg'); if (el) drawFuelSplitByYearBars(el, ghgFuelTrend, {
+        label: 'GHGs, by year - all-electric vs. has gas', valueFmt: fmt0, unit: 'kg CO2e/yr',
+        series: [
+          { key: 'electricMean', label: 'All-electric - mean', color: FUEL_SPLIT_COLORS.electricMean },
+          { key: 'electricMedian', label: 'All-electric - median', color: FUEL_SPLIT_COLORS.electricMedian },
+          { key: 'gasMean', label: 'Has gas - mean', color: FUEL_SPLIT_COLORS.gasMean },
+          { key: 'gasMedian', label: 'Has gas - median', color: FUEL_SPLIT_COLORS.gasMedian }
+        ]
+      });
+      var ghgiFuelTrend = computeYearTrendByFuel('ghg_intensity');
+      el = document.getElementById('chartGhgIntensityAvg'); if (el) drawFuelSplitByYearBars(el, ghgiFuelTrend, {
+        label: 'GHG intensity, by year - all-electric vs. has gas', valueFmt: fmt1, unit: 'kg CO2e/m²/yr',
+        series: [
+          { key: 'electricMean', label: 'All-electric - mean', color: FUEL_SPLIT_COLORS.electricMean },
+          { key: 'electricMedian', label: 'All-electric - median', color: FUEL_SPLIT_COLORS.electricMedian },
+          { key: 'gasMean', label: 'Has gas - mean', color: FUEL_SPLIT_COLORS.gasMean },
+          { key: 'gasMedian', label: 'Has gas - median', color: FUEL_SPLIT_COLORS.gasMedian }
+        ]
+      });
       el = document.getElementById('chartElStep'); if (el) drawStackedBars100(el, computeYearCategoryBreakdown('el_achieved', { order: 'numeric' }), { label: 'EL achieved', labelFn: elLabel });
       el = document.getElementById('chartFossilFuel'); if (el) drawStackedBars100(el, computeYearCategoryBreakdown('fossil_fuel_system'), { label: 'Fossil fuel system' });
     } else if (tab === 'heating') {

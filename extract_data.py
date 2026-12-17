@@ -516,6 +516,16 @@ def main():
             # zone/step).
             'median': defaultdict(list),
             'cat': defaultdict(lambda: defaultdict(int)),
+            # GHGs/GHG intensity split by fossil_fuel_system_label(), both
+            # mean (num, [sum, count]) and median (sorted array) per group -
+            # this metric is strongly bimodal (fossil-fuel-heated vs.
+            # all-electric homes), so a single pooled mean/median across both
+            # groups is misleading. Only for ghg/ghg_intensity - every other
+            # metric still uses the plain 'num'/'median' above.
+            'ghg_by_fuel': defaultdict(lambda: {
+                'num': defaultdict(lambda: [0.0, 0]),
+                'median': defaultdict(list),
+            }),
         })
 
     # Two independent cubes, one per way of assigning an entry to a year -
@@ -548,6 +558,13 @@ def main():
         if collect_median:
             cell['median'][key].append(value)
 
+    def add_fuel_metric(cell, fuel_label, key, value):
+        bucket = cell['ghg_by_fuel'][fuel_label]
+        acc = bucket['num'][key]
+        acc[0] += value
+        acc[1] += 1
+        bucket['median'][key].append(value)
+
     def apply_row(cell, rowvals):
         cell['count'] += 1
         for field, key in NUMERIC_FIELDS.items():
@@ -566,13 +583,17 @@ def main():
         limiting = limiting_param_label(rowvals)
         if limiting:
             cell['cat']['limiting_param'][limiting] += 1
-        cell['cat']['fossil_fuel_system'][fossil_fuel_system_label(rowvals)] += 1
+        fuel_label = fossil_fuel_system_label(rowvals)
+        cell['cat']['fossil_fuel_system'][fuel_label] += 1
         ghg = to_float(rowvals.get('GHGs'))
         floor_area = to_float(rowvals.get('HEATEDFLOORAREA'))
         if ghg and floor_area:
-            add_metric(cell, 'ghg_intensity', ghg / floor_area)
+            gi = ghg / floor_area
+            add_metric(cell, 'ghg_intensity', gi)
+            add_fuel_metric(cell, fuel_label, 'ghg_intensity', gi)
         if ghg:
             add_metric(cell, 'ghg', ghg)
+            add_fuel_metric(cell, fuel_label, 'ghg', ghg)
         area = floor_area or to_float(rowvals.get(FLOOR_AREA_FALLBACK_FIELD))
         if area:
             heat_loss = to_float(rowvals.get('EGHDESHTLOSS'))
@@ -701,6 +722,16 @@ def main():
                 # for a median.
                 'median': {k: sorted(v) for k, v in cell['median'].items()},
                 'cat': {k: dict(v) for k, v in cell['cat'].items()},
+                # See new_cube()'s 'ghg_by_fuel' comment - ghg/ghg_intensity
+                # split by fossil_fuel_system_label(), sorted for the same
+                # reason 'median' above is.
+                'ghg_by_fuel': {
+                    fuel: {
+                        'num': {k: v for k, v in bucket['num'].items()},
+                        'median': {k: sorted(v) for k, v in bucket['median'].items()},
+                    }
+                    for fuel, bucket in cell['ghg_by_fuel'].items()
+                },
             })
         year_modes_out[mode] = {
             'years': sorted([y for y in year_counts[mode] if isinstance(y, int)]),
