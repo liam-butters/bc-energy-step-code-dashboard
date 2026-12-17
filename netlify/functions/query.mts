@@ -162,6 +162,43 @@ async function fetchSimpleMetric(
   return result.rows;
 }
 
+// agg_by_year is keyed by (source_year, PROVINCE), with PROVINCE =
+// '__ALL__' holding the nationwide rollup row for each year (alongside the
+// one row per real province) - lets a single-province filter (province=BC,
+// the dashboard's own default) hit this table too, not just the fully
+// unfiltered case. agg_by_category is keyed the same way (dimension_name,
+// dimension_value, PROVINCE).
+const ALL_PROVINCES_KEY = "__ALL__";
+
+// Optionally restricts to a year range - agg_by_year has one row per
+// (source_year, PROVINCE), so narrowing which years come back is just a
+// plain filter on rows that are each already a complete, correct
+// per-year aggregate; it doesn't change any of their values.
+function yearRangeClause(elig: FastPathEligibility): { clause: string; args: number[] } {
+  const parts: string[] = [];
+  const args: number[] = [];
+  if (elig.yearMin !== null) {
+    parts.push("source_year >= ?");
+    args.push(elig.yearMin);
+  }
+  if (elig.yearMax !== null) {
+    parts.push("source_year <= ?");
+    args.push(elig.yearMax);
+  }
+  return { clause: parts.length ? ` AND ${parts.join(" AND ")}` : "", args };
+}
+
+async function fetchYearMetric(client: ReturnType<typeof createClient>, suffix: string, elig: FastPathEligibility) {
+  const { clause, args: yearArgs } = yearRangeClause(elig);
+  const result = await client.execute({
+    sql:
+      `SELECT source_year AS group_value, n, avg_${suffix} AS avg_value, min_${suffix} AS min_value, max_${suffix} AS max_value ` +
+      `FROM agg_by_year WHERE PROVINCE = ?${clause} ORDER BY group_value`,
+    args: [elig.provinceValue ?? ALL_PROVINCES_KEY, ...yearArgs],
+  });
+  return result.rows;
+}
+
 // Returns rows in the same shape as the direct-query aggregate path, or
 // null when this (group_by, metric) combination isn't covered by a summary
 // table - the caller falls back to querying national_homes directly.
@@ -170,26 +207,43 @@ async function tryFastAggregate(
   groupBy: string | null,
   metric: string,
   params: URLSearchParams,
+  elig: FastPathEligibility,
 ) {
+  const provinceKey = elig.provinceValue ?? ALL_PROVINCES_KEY;
+  // agg_by_province/agg_by_category have no year breakdown at all - a
+  // restrictive year range can only be honoured when grouping by
+  // source_year itself (handled below via yearRangeClause).
+  const yearRestricted = elig.yearMin !== null || elig.yearMax !== null;
+
   // Category discovery: app.js's fetchCategoryByYear always asks for
   // metric=HEATEDFLOORAREA when discovering the distinct values under one
   // of the 10 category dimensions (the per-category-by-year breakdown that
   // follows is a *filtered* source_year query per value, which isn't
   // covered here and falls back to the slow path).
   if (groupBy && CATEGORY_DIMS.has(groupBy) && metric === "HEATEDFLOORAREA") {
+    if (yearRestricted) return null;
     const result = await client.execute({
       sql:
         "SELECT dimension_value AS group_value, n, avg_heatedfloorarea AS avg_value, " +
         "min_heatedfloorarea AS min_value, max_heatedfloorarea AS max_value " +
-        "FROM agg_by_category WHERE dimension_name = ? ORDER BY group_value",
-      args: [groupBy],
+        "FROM agg_by_category WHERE dimension_name = ? AND PROVINCE = ? ORDER BY group_value",
+      args: [groupBy, provinceKey],
     });
     return result.rows;
   }
 
-  if (groupBy !== "source_year" && groupBy !== "PROVINCE") return null;
-  const table = groupBy === "source_year" ? "agg_by_year" : "agg_by_province";
-  const keyCol = groupBy === "source_year" ? "source_year" : "PROVINCE";
+  if (groupBy === "PROVINCE") {
+    // agg_by_province is nationwide-only (one row per real province, no
+    // __ALL__ rollup) - only usable with no province filter and no year
+    // restriction; a province filter here would be a degenerate "group by
+    // province, filtered to one province" request app.js never makes.
+    if (elig.provinceValue !== null || yearRestricted) return null;
+    const suffix = PROVINCE_METRIC_COLS[metric];
+    if (!suffix) return null;
+    return fetchSimpleMetric(client, "agg_by_province", "PROVINCE", suffix);
+  }
+
+  if (groupBy !== "source_year") return null;
 
   if (metric === "ghgs_custom" || metric === "ghgi_custom") {
     const efKeys = ["ef_elec", "ef_gas", "ef_propane", "ef_oil"] as const;
@@ -204,7 +258,7 @@ async function tryFastAggregate(
       // mode=rows (or the direct query) would report for the same factors.
       // Only safe to serve from the summary table in the no-override case,
       // where it's exactly calculated_ghgi under another name.
-      if (!anyOverride) return fetchSimpleMetric(client, table, keyCol, "calculated_ghgi");
+      if (!anyOverride) return fetchYearMetric(client, "calculated_ghgi", elig);
       return null;
     }
     // ghgs_custom is AVG(per-row GHGs) across the group - exact from sums,
@@ -212,8 +266,8 @@ async function tryFastAggregate(
     // when ef_elec isn't overridden, each row's own elec_ef_default_gj
     // (which varies by province) applies - sum_default_elec_ghgs is
     // precomputed as SUM(energy_elec_gj * elec_ef_default_gj) specifically
-    // so this stays exact even for agg_by_year, where a single year spans
-    // every province's different default.
+    // so this stays exact even for the PROVINCE='__ALL__' rollup row, which
+    // spans every province's different default.
     const rawElec = params.get("ef_elec");
     const elecOverride =
       rawElec === null || rawElec === "" || Number.isNaN(Number(rawElec)) ? null : Number(rawElec);
@@ -224,21 +278,21 @@ async function tryFastAggregate(
     };
     const elecExpr = elecOverride !== null ? "sum_energy_elec_gj * ?" : "sum_default_elec_ghgs";
     const elecArgs: number[] = elecOverride !== null ? [elecOverride] : [];
+    const { clause: yearClause, args: yearArgs } = yearRangeClause(elig);
     const result = await client.execute({
       sql:
-        `SELECT "${keyCol}" AS group_value, n, ` +
+        "SELECT source_year AS group_value, n, " +
         `((${elecExpr}) + sum_energy_gas_gj * ? + sum_energy_propane_gj * ? + sum_energy_oil_gj * ?) / n AS avg_value, ` +
         "NULL AS min_value, NULL AS max_value " +
-        `FROM ${table} ORDER BY group_value`,
-      args: [...elecArgs, ef.gas, ef.propane, ef.oil],
+        `FROM agg_by_year WHERE PROVINCE = ?${yearClause} ORDER BY group_value`,
+      args: [...elecArgs, ef.gas, ef.propane, ef.oil, provinceKey, ...yearArgs],
     });
     return result.rows;
   }
 
-  const colsMap = groupBy === "source_year" ? YEAR_METRIC_COLS : PROVINCE_METRIC_COLS;
-  const suffix = colsMap[metric];
+  const suffix = YEAR_METRIC_COLS[metric];
   if (!suffix) return null;
-  return fetchSimpleMetric(client, table, keyCol, suffix);
+  return fetchYearMetric(client, suffix, elig);
 }
 
 const MAX_ROWS = 500;
@@ -259,6 +313,52 @@ function buildWhere(params: URLSearchParams) {
     args.push(value);
   }
   return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", args };
+}
+
+// The dashboard's actual data spans 2016-2025. app.js's currentFilters()
+// unconditionally sends year_min/year_max on *every* request (its own
+// "full range" default is 2016/2026 - see MIN_YEAR/MAX_YEAR in
+// netlify-public/app.js), so treating any year_min/year_max as "a filter
+// is active" would send every real request to the slow path, including
+// the unfiltered default view this whole fast path exists for. Only a
+// year_min/year_max that actually narrows below the full data range counts
+// as restrictive.
+const DATA_MIN_YEAR = 2016;
+const DATA_MAX_YEAR = 2025;
+
+interface FastPathEligibility {
+  eligible: boolean; // false => always fall through to the direct query
+  provinceValue: string | null; // null => the nationwide __ALL__ rollup row
+  yearMin: number | null; // non-null only when it actually restricts the range
+  yearMax: number | null;
+}
+const NOT_ELIGIBLE: FastPathEligibility = { eligible: false, provinceValue: null, yearMin: null, yearMax: null };
+
+// Any filter other than province/year_min/year_max (building_type, city,
+// has_gas, ...) always falls through - the summary tables have no
+// breakdown for those dimensions. province is the one filter app.js's own
+// default view applies (province=BC), so it's handled specially rather
+// than disqualifying the fast path.
+function classifyFilters(params: URLSearchParams): FastPathEligibility {
+  let provinceValue: string | null = null;
+  for (const key of Object.keys(ALLOWED_FILTERS)) {
+    const raw = params.get(key);
+    if (raw === null || raw === "") continue;
+    if (key === "province") {
+      provinceValue = raw;
+      continue;
+    }
+    if (key === "year_min" || key === "year_max") continue;
+    return NOT_ELIGIBLE;
+  }
+  const parseRestrictiveYear = (raw: string | null, bound: number, cmp: (n: number, b: number) => boolean) => {
+    if (raw === null || raw === "") return null;
+    const n = Number(raw);
+    return !Number.isNaN(n) && cmp(n, bound) ? n : null;
+  };
+  const yearMin = parseRestrictiveYear(params.get("year_min"), DATA_MIN_YEAR, (n, b) => n > b);
+  const yearMax = parseRestrictiveYear(params.get("year_max"), DATA_MAX_YEAR, (n, b) => n < b);
+  return { eligible: true, provinceValue, yearMin, yearMax };
 }
 
 export default async (req: Request) => {
@@ -295,10 +395,13 @@ export default async (req: Request) => {
         return Response.json({ error: `group_by not allowed: ${groupBy}` }, { status: 400 });
       }
 
-      // Unfiltered requests for a combination one of the summary tables
-      // covers skip the direct query entirely - see tryFastAggregate above.
-      if (where === "") {
-        const fast = await tryFastAggregate(client, groupBy, metric, params);
+      // Unfiltered requests, requests filtered to a single province
+      // (app.js's own default view), and/or a year range narrower than the
+      // full 2016-2025 span, for a combination one of the summary tables
+      // covers, skip the direct query entirely - see tryFastAggregate above.
+      const elig = classifyFilters(params);
+      if (elig.eligible) {
+        const fast = await tryFastAggregate(client, groupBy, metric, params, elig);
         if (fast) return Response.json(fast);
       }
 
