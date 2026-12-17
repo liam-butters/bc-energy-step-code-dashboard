@@ -10,7 +10,7 @@ Two kinds of column come out of this:
 
 1. Columns that only need fields already in national_homes (has_gas,
    has_heat_pump, has_cooling, is_dual_fuel, primary_space_heating_fuel,
-   primary_heating_system, rounded_ach, ghgs_stepcode, calc_nlr, the
+   primary_heating_system, rounded_ach, ghgs_stepcode, calculated_nlr, the
    airtightness step family, calc'd TEDI) - computed for every row,
    nationwide, with the exact same formula as the curated workbook.
 
@@ -51,6 +51,62 @@ MEUI_HELPER_PATH = ANALYSIS_DIR / 'MEUI Helper String Table' / 'MEUI Helper Stri
 GAP_REPORT_PATH = Path(__file__).parent / 'unmatched_weather_locations.csv'
 
 PROV_ALIAS = {'YK': 'YT', 'NF': 'NL'}
+
+# Electricity grid carbon intensity varies enormously by province (hydro-heavy
+# grids like BC/QC/MB/NL are near-zero; coal/gas-heavy grids like AB/SK/NS are
+# 30-50x higher) - unlike combustion fuels (gas/propane/oil), whose emissions
+# per GJ burned don't depend on location. Using a single flat factor
+# nationwide (e.g. BC's own near-zero one) understates GHGs by up to 6x for
+# high-carbon-grid provinces - confirmed empirically: recomputing ghgs_nrcan
+# with this per-province table instead of a flat 3.06 brought every
+# province's average within ~5-14% of NRCan's own reported ERSGHG figure
+# (ghg_kg), down from gaps as large as 6x for AB/SK/NS/NB/PE.
+#
+# Priority per province: (1) that province's OWN building code value, where
+# one is confirmed; (2) otherwise, Environment and Climate Change Canada's
+# federal reference table (itself NRCan/NIR-derived) - i.e. "NRCan values...
+# or whatever else their code tells us to use," per Liam's instruction.
+#
+# - BC: 3.06 kg CO2e/GJ (= 0.011 kg CO2e/kWh) is the BC Building Code's own
+#   published value - already verified elsewhere in this file (ghgs_stepcode)
+#   against the curated workbook, so it's used here too rather than ECCC's
+#   more generic figure for BC (15 g/kWh = 4.17 kg CO2e/GJ - close, but BC's
+#   own code value takes precedence when one exists).
+# - Ontario's own code (SB-10, Division 3, Table 1.1/2.2) is known to publish
+#   its own CO2e-by-fuel-source factors too, but the actual value couldn't be
+#   retrieved (ontario.ca blocked automated fetching) - worth revisiting,
+#   since ON is over a third of this database by row count. Falls back to
+#   ECCC's table for now, like every other non-BC province.
+# - All other provinces/territories: no confirmed code-specific value found -
+#   using ECCC's "Emission factors and reference values" (federal GHG offset
+#   system), Table 5.1, "Electricity consumption intensities (g CO2e/kWh
+#   electricity consumed) for 2023 and 2024" - https://www.canada.ca/en/
+#   environment-climate-change/services/climate-change/pricing-pollution-how-
+#   it-will-work/output-based-pricing-system/federal-greenhouse-gas-offset-
+#   system/emission-factors-reference-values.html (itself derived from the
+#   National Inventory Report). These are "consumption" intensities (GHGs
+#   per kWh as delivered to the consumer, including imports), not
+#   generation-only intensities.
+#
+# Only one (2023-2024) vintage is used as a flat default for all years
+# 2016-2026 in this database - a real but second-order imprecision (e.g.
+# Alberta's grid intensity has been falling over time as coal phases out)
+# compared to using a single nationwide factor. Per-year factors are a
+# planned future improvement (the NIR has a full annual historical series);
+# for now this matches the project's standing "single user-defined variable,
+# defaulting to a real published value" approach. ECCC's g CO2e/kWh values
+# are converted to kg CO2e/GJ (divide by 3.6: 1 kWh = 0.0036 GJ, and 1000 g =
+# 1 kg) to match the unit this project already stores energy in.
+PROV_ELEC_EF_GJ = {
+    'BC': 3.06,  # BC Building Code's own value, not ECCC's generic one - see above
+    'AB': 540 / 3.6, 'SK': 730 / 3.6, 'MB': 2.0 / 3.6, 'ON': 30 / 3.6,
+    'QC': 1.7 / 3.6, 'NB': 300 / 3.6, 'NS': 690 / 3.6, 'PE': 300 / 3.6, 'NF': 17 / 3.6,
+    'YK': 80 / 3.6, 'NT': 170 / 3.6, 'NU': 840 / 3.6,
+}
+# BC's own value, used as a fallback for the small number of rows with a
+# missing/unrecognized province (3-24 rows nationwide) - arbitrary but
+# conservative, and these rows are too few to matter to any aggregate.
+DEFAULT_ELEC_EF_GJ = 3.06
 
 # A few HOT2000 WEATHERLOC values that don't resolve via name/province matching
 # even against the authoritative station table below - worked out by hand from
@@ -315,17 +371,71 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
     # replicating this rather than "fixing" it.
     is_house = building_type == 'House'
     num_dwelling_units = _num(r.get('NUMDWELLINGUNITS')) or 0
+    # Two distinct GHGs figures are built from the same four fuel-energy
+    # inputs, decomposed into (energy in GJ, after the physical unit-
+    # conversion constant for that fuel) x (emissions factor, kg CO2e/GJ) per
+    # fuel, so the GJ figures can be stored and later recombined with a
+    # user-chosen emissions factor set instead of the fixed BCBC-matching
+    # ones baked in here. The physical conversion constants (0.0036 GJ/kWh
+    # exact; 26.837 m3/GJ for natural gas; 39.1 L/GJ for propane; 26.178 L/GJ
+    # for oil - all back-solved from energy content, not emissions factors)
+    # are NOT user-adjustable; only the EFs (3.06 / 50 / 59.87 / 72.13 kg
+    # CO2e/GJ, matching the BC Building Code values) are meant to be.
+    #
+    # - `ghgs_stepcode` is the BC Energy Step Code's own Emissions-Level (EL)
+    #   methodology: electricity energy has a deemed baseline subtracted
+    #   first, and that baseline depends on BUILDINGTYPE/NUMDWELLINGUNITS.
+    #   This is specific to EL/municipal-compliance comparisons (where that
+    #   per-unit normalization is the point) - kept exactly as verified
+    #   against the curated workbook, unchanged.
+    # - `ghgs_nrcan` is a plain, building-type-agnostic recalculation (no
+    #   baseline subtraction at all) meant for general NRCan-wide analysis -
+    #   this (not `ghgs_stepcode`) is what `ghgi` and this dashboard's
+    #   emissions-factor feature are based on, since building type/dwelling
+    #   units shouldn't affect a straightforward energy-to-GHG conversion.
+    #   Its electricity factor also varies by province (see
+    #   PROV_ELEC_EF_GJ above) rather than using BCBC's flat value, which is
+    #   specific to BC Hydro's own grid - `ghgs_stepcode` keeps the flat BCBC
+    #   value throughout, since that figure is BC-Step-Code-specific by
+    #   definition (only ever evaluated for BC homes in practice).
+    province = r.get('PROVINCE')
+    elec_ef_default_gj = PROV_ELEC_EF_GJ.get(province, DEFAULT_ELEC_EF_GJ)
+    out['elec_ef_default_gj'] = _round(elec_ef_default_gj, 4)
+    energy_elec_net_gj = None  # baseline-subtracted - ghgs_stepcode/el_achieved only
+    energy_elec_gj = None  # raw, no baseline - ghgs_nrcan/ghgi/custom-factor feature
+    energy_gas_gj = None
+    energy_propane_gj = None
+    energy_oil_gj = None
     ghgs = None
+    ghgs_nrcan = None
     if egh_elec is not None and egh_ngas is not None and egh_prop is not None and egh_oil is not None:
         baseline = 25.623 if is_house else 15.347 * num_dwelling_units
+        energy_elec_net_gj = egh_elec * 0.0036 - baseline
+        energy_elec_gj = egh_elec * 0.0036
+        energy_gas_gj = egh_ngas * (1 / 26.837)
+        energy_propane_gj = egh_prop * (1 / 39.1)
+        energy_oil_gj = egh_oil * (1 / 26.178)
         ghgs = _round(
-            ((egh_elec * 0.0036 - baseline) * 3.06)
-            + (egh_ngas * 50 * (1 / 26.837))
-            + (egh_prop * 59.87 * (1 / 39.1))
-            + (egh_oil * (72.13 / 26.178)),
+            (energy_elec_net_gj * 3.06)
+            + (energy_gas_gj * 50)
+            + (energy_propane_gj * 59.87)
+            + (energy_oil_gj * 72.13),
+            1,
+        )
+        ghgs_nrcan = _round(
+            (energy_elec_gj * elec_ef_default_gj)
+            + (energy_gas_gj * 50)
+            + (energy_propane_gj * 59.87)
+            + (energy_oil_gj * 72.13),
             1,
         )
     out['ghgs_stepcode'] = ghgs
+    out['ghgs_nrcan'] = ghgs_nrcan
+    out['energy_elec_net_gj'] = energy_elec_net_gj
+    out['energy_elec_gj'] = energy_elec_gj
+    out['energy_gas_gj'] = energy_gas_gj
+    out['energy_propane_gj'] = energy_propane_gj
+    out['energy_oil_gj'] = energy_oil_gj
 
     heated_floor_area = _num(r.get('HEATEDFLOORAREA'))
     el_total = None
@@ -354,14 +464,14 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
     hsevol = _num(r.get('HSEVOL'))
     leakar = _num(r.get('LEAKAR'))
     nla = _num(r.get('NLA'))
-    calc_nlr = None
+    calculated_nlr = None
     if air50p is not None and hsevol is not None and leakar and nla:
         denom = leakar / nla
         if denom:
             val = (air50p * hsevol * (1 / 3.6)) / denom
             if val != 0:
-                calc_nlr = _round(val, 3)
-    out['calc_nlr'] = calc_nlr
+                calculated_nlr = _round(val, 3)
+    out['calculated_nlr'] = calculated_nlr
 
     type_of_house = r.get('TYPEOFHOUSE')
     ach_step = None
@@ -377,8 +487,8 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
     out['ach_step'] = ach_step
 
     nlr_step = None
-    if calc_nlr is not None:
-        nlr_step = 5 if calc_nlr <= 0.35 else 4 if calc_nlr <= 0.53 else 3 if calc_nlr <= 0.89 else None
+    if calculated_nlr is not None:
+        nlr_step = 5 if calculated_nlr <= 0.35 else 4 if calculated_nlr <= 0.53 else 3 if calculated_nlr <= 0.89 else None
     out['nlr_step_achieved'] = nlr_step
 
     nla_step = None
@@ -391,15 +501,37 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
 
     aux_energy = _num(r.get('AUXENERGY'))
     floor_area = _num(r.get('FLOORAREA'))
-    calc_tedi = None
+
+    # GHG intensity: ghgs_nrcan (the building-type-agnostic GHGs figure, NOT
+    # ghgs_stepcode - this metric shouldn't depend on BUILDINGTYPE/
+    # NUMDWELLINGUNITS) divided by heated floor area; older evaluations that
+    # lack HEATEDFLOORAREA fall back to FLOORAREA instead (same fallback
+    # pattern as calculated_tedi below).
+    # Named "calculated_ghgi", not "ghgi" - NRCan's own raw data already has
+    # a column called GHGI (HOT2000's own GHG-intensity figure, from the
+    # open-data CSVs, kept verbatim in KEPT_COLUMNS in build_national.py).
+    # Every derived/calculated column in this file follows the same
+    # "calculated_X" naming (see calculated_tedi, calculated_nlr,
+    # calculated_meui in build_national.py/extract_data.py) specifically so
+    # it reads as distinct from a value HOT2000 computed itself - and, as a
+    # side effect, never collides case-insensitively with a raw NRCan column
+    # name. ("ghgi_calc" collided with "GHGI" this way once already this
+    # session - SQLite matches column names case-insensitively - and
+    # required restoring NRCan's original GHGI values from the raw yearly
+    # CSVs afterward.) Never reuse a name from KEPT_COLUMNS
+    # (build_national.py) here, case-insensitively.
+    ghgi_denom_area = heated_floor_area if heated_floor_area else floor_area
+    out['calculated_ghgi'] = _round(ghgs_nrcan / ghgi_denom_area, 3) if ghgs_nrcan is not None and ghgi_denom_area else None
+
+    calculated_tedi = None
     if aux_energy is not None:
         if aux_energy == 0:
-            calc_tedi = None
+            calculated_tedi = None
         else:
             denom_area = heated_floor_area if heated_floor_area else floor_area
             if denom_area:
-                calc_tedi = _round((aux_energy / 1000) / denom_area * 277.7777778, 2)
-    out['calc_tedi'] = calc_tedi
+                calculated_tedi = _round((aux_energy / 1000) / denom_area * 277.7777778, 2)
+    out['calculated_tedi'] = calculated_tedi
 
     ref_hl_air = _num(r.get('RefHLAir'))
     ref_hl_ceiling = _num(r.get('RefHLCeiling'))
@@ -415,14 +547,14 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
     egh_hl_exposed = _num(r.get('EGHHLEXPOSEDFLR'))
     ers_hl_window = _num(r.get('ERSHLWINDOW'))
     ers_hl_door = _num(r.get('ERSHLDOOR'))
-    calc_tedi_pct_imp = None
+    calculated_tedi_pct_imp = None
     if None not in (ref_hl_air, ref_hl_ceiling, ref_hl_door, ref_hl_found) and \
             0 not in (ref_hl_air, ref_hl_ceiling, ref_hl_door, ref_hl_found):
         ref_total = ref_hl_air + ref_hl_ceiling + ref_hl_walls + ref_hl_exposed + ref_hl_window + ref_hl_door
         egh_total = egh_hl_air + egh_hl_found + egh_hl_ceiling + egh_hl_walls + egh_hl_exposed + ers_hl_window + ers_hl_door
         if ref_total:
-            calc_tedi_pct_imp = _round((ref_total - egh_total) / ref_total, 2)
-    out['calc_tedi_pct_imp'] = calc_tedi_pct_imp
+            calculated_tedi_pct_imp = _round((ref_total - egh_total) / ref_total, 2)
+    out['calculated_tedi_pct_imp'] = calculated_tedi_pct_imp
 
     tedi_pct_imp_3 = 20 if (hsevol is not None and hsevol >= 300) else 10
     tedi_pct_imp_4 = 40 if (hsevol is not None and hsevol >= 300) else 30
@@ -451,7 +583,7 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
         tedi_step_4_max = tedi_max(climate_zone, step4_table)
         tedi_step_5_max = tedi_max(climate_zone, step5_table)
 
-        if calc_tedi is None:
+        if calculated_tedi is None:
             # M's `if [Calc'd TEDI] = 0 then ...` can't evaluate a null condition,
             # and that propagates null through the whole if-chain rather than
             # falling to the final "else 0" - confirmed against curated output
@@ -460,16 +592,16 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
             # side alone would suggest a step). 0 would be a different, wrong claim
             # (home fails outright) from null (step can't be evaluated for this home).
             tedi_step_achieved = None
-        elif calc_tedi == 0:
+        elif calculated_tedi == 0:
             tedi_step_achieved = 0
         elif isinstance(tedi_step_5_max, (int, float)) and \
-                (calc_tedi <= tedi_step_5_max or (calc_tedi_pct_imp or 0) >= tedi_pct_imp_5):
+                (calculated_tedi <= tedi_step_5_max or (calculated_tedi_pct_imp or 0) >= tedi_pct_imp_5):
             tedi_step_achieved = 5
         elif isinstance(tedi_step_4_max, (int, float)) and \
-                (calc_tedi <= tedi_step_4_max or (calc_tedi_pct_imp or 0) >= tedi_pct_imp_4):
+                (calculated_tedi <= tedi_step_4_max or (calculated_tedi_pct_imp or 0) >= tedi_pct_imp_4):
             tedi_step_achieved = 4
         elif isinstance(tedi_step_3_max, (int, float)) and \
-                (calc_tedi <= tedi_step_3_max or (calc_tedi_pct_imp or 0) >= tedi_pct_imp_3):
+                (calculated_tedi <= tedi_step_3_max or (calculated_tedi_pct_imp or 0) >= tedi_pct_imp_3):
             tedi_step_achieved = 3
         else:
             tedi_step_achieved = 0
@@ -595,10 +727,13 @@ NEW_COLUMNS = {
     'hdd': 'REAL', 'climate_zone': 'REAL', 'hdd_match_source': 'TEXT',
     'has_gas': 'TEXT', 'has_heat_pump': 'TEXT', 'has_cooling': 'TEXT', 'is_dual_fuel': 'TEXT',
     'primary_space_heating_fuel': 'TEXT', 'primary_heating_system': 'TEXT', 'rounded_ach': 'REAL',
-    'ghgs_stepcode': 'REAL', 'el_based_on_total_ghgs': 'REAL', 'el_based_on_ghgs_per_area': 'REAL',
-    'el_achieved': 'REAL', 'calc_nlr': 'REAL', 'ach_step': 'REAL', 'nlr_step_achieved': 'REAL',
-    'nla_step_achieved': 'REAL', 'airtightness_step': 'TEXT', 'calc_tedi': 'REAL',
-    'calc_tedi_pct_imp': 'REAL', 'tedi_step_3_max': 'REAL', 'tedi_step_4_max': 'REAL',
+    'ghgs_stepcode': 'REAL', 'ghgs_nrcan': 'REAL', 'calculated_ghgi': 'REAL', 'elec_ef_default_gj': 'REAL',
+    'energy_elec_net_gj': 'REAL', 'energy_elec_gj': 'REAL',
+    'energy_gas_gj': 'REAL', 'energy_propane_gj': 'REAL', 'energy_oil_gj': 'REAL',
+    'el_based_on_total_ghgs': 'REAL', 'el_based_on_ghgs_per_area': 'REAL',
+    'el_achieved': 'REAL', 'calculated_nlr': 'REAL', 'ach_step': 'REAL', 'nlr_step_achieved': 'REAL',
+    'nla_step_achieved': 'REAL', 'airtightness_step': 'TEXT', 'calculated_tedi': 'REAL',
+    'calculated_tedi_pct_imp': 'REAL', 'tedi_step_3_max': 'REAL', 'tedi_step_4_max': 'REAL',
     'tedi_step_5_max': 'REAL', 'tedi_step_achieved': 'REAL', 'ac_pct_coverage_estimate': 'TEXT',
     'calculated_meui': 'REAL', 'meui_step_achieved': 'REAL', 'calculated_meui_pct_improvement': 'REAL',
     'meui_pct_improvement_step_achieved': 'REAL', 'overall_meui_achieved': 'REAL', 'step_achieved': 'REAL',
@@ -620,6 +755,25 @@ def main():
     print('Loading HDD and MEUI lookup tables...')
     bc_lookup, by_prov, all_entries, hot2000_exact, hot2000_any_prov = load_hdd_lookups()
     meui_helper = load_meui_helper_table()
+
+    # Guard against a new column silently colliding with one of
+    # build_national.py's raw/derived base columns - SQLite matches column
+    # names case-insensitively, so e.g. a new "ghgi" would resolve onto the
+    # existing raw "GHGI" column (NRCan's own, kept verbatim via
+    # KEPT_COLUMNS) instead of creating a separate one, and the UPDATE below
+    # would then silently overwrite NRCan's real data with this script's own
+    # calculation. This happened once (ghgi/GHGI) and required restoring
+    # NRCan's original values from the raw yearly CSVs afterward - this
+    # check is here so it can't happen silently again.
+    from build_national import KEPT_COLUMNS, DERIVED_COLUMNS
+    base_cols_lower = {c.lower() for c in KEPT_COLUMNS + DERIVED_COLUMNS + ['id', 'WEATHERLOC']}
+    collisions = sorted(c for c in NEW_COLUMNS if c.lower() in base_cols_lower)
+    if collisions:
+        raise SystemExit(
+            f'NEW_COLUMNS name(s) collide (case-insensitively) with a raw/derived '
+            f'base column from build_national.py: {collisions}. Rename them - do '
+            f'not proceed, this would silently overwrite real NRCan data.'
+        )
 
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()

@@ -17,10 +17,49 @@
   ];
   var PROVINCE_NAME = {}; PROVINCES.forEach(function (p) { if (p[0]) PROVINCE_NAME[p[0]] = p[1]; });
 
+  // Must match DEFAULT_EMISSIONS_FACTORS in netlify/functions/query.mts and
+  // the literal constants in add_stepcode_columns.py's ghgs_stepcode/calculated_ghgi
+  // calculation - the BC Building Code values the dashboard's combustion-
+  // fuel GHG figures are computed with by default. Electricity has no single
+  // default shown here: it defaults to each home's own province's grid
+  // intensity, computed server-side (elec_ef_default_gj in national.db) -
+  // nothing to mirror on the client for that one.
+  var DEFAULT_EF = { gas: 50, propane: 59.87, oil: 72.13 };
+
   var state = {
     province: 'BC', evalType: '', buildingType: '', climateZone: '',
-    yearFrom: MIN_YEAR, yearTo: MAX_YEAR
+    yearFrom: MIN_YEAR, yearTo: MAX_YEAR,
+    ef: { elec: null, gas: null, propane: null, oil: null } // null = use the default for that fuel
   };
+
+  function customFactorsActive() {
+    return state.ef.elec != null || state.ef.gas != null || state.ef.propane != null || state.ef.oil != null;
+  }
+  // Only the overridden fields are included - the backend fills in whatever
+  // isn't present (each fuel's BCBC default, or electricity's per-province
+  // default) itself. All GHG math happens server-side/in SQL (ghgs_effective/
+  // ghgi_effective for mode=rows, ghgs_custom/ghgi_custom for mode=aggregate)
+  // so a value shown here always matches what an eventual data export would
+  // produce under the same filters and factors - nothing is recomputed here.
+  function efParams() {
+    var p = {};
+    if (state.ef.elec != null) p.ef_elec = state.ef.elec;
+    if (state.ef.gas != null) p.ef_gas = state.ef.gas;
+    if (state.ef.propane != null) p.ef_propane = state.ef.propane;
+    if (state.ef.oil != null) p.ef_oil = state.ef.oil;
+    return p;
+  }
+  // For aggregate (mode=aggregate) calls: when a GHG-based metric is in play
+  // and any factor has been overridden, swap to the backend's custom-factor
+  // metric name and pass the factors along as filter params; otherwise leave
+  // the request untouched so it keeps hitting the precomputed, already-
+  // verified ghg_kg/calculated_ghgi columns (and their cache).
+  function applyCustomFactors(filters, metricKey) {
+    if (!customFactorsActive() || (metricKey !== 'ghg_kg' && metricKey !== 'calculated_ghgi')) return filters;
+    var out = Object.assign({}, filters, efParams());
+    out.metric = metricKey === 'calculated_ghgi' ? 'ghgi_custom' : 'ghgs_custom';
+    return out;
+  }
 
   function currentFilters(opts) {
     opts = opts || {};
@@ -110,7 +149,7 @@
   }
 
   function fetchProvinceComparison(metric) {
-    var filters = currentFilters({ ignoreProvince: true });
+    var filters = applyCustomFactors(currentFilters({ ignoreProvince: true }), metric);
     return apiGet(Object.assign({ mode: 'aggregate', group_by: 'PROVINCE', metric: metric }, filters)).then(function (rows) {
       if (!rows) return [];
       return rows.filter(function (r) { return r.group_value; })
@@ -122,16 +161,27 @@
   var MAX_SAMPLE_ROWS = 2000;
   var PAGE_SIZE = 500;
   function fetchSample(metric, filters) {
+    // mode=rows always includes server-computed ghgs_effective/ghgi_effective
+    // columns (see query.mts) reflecting whatever emissions factors are
+    // currently active - efParams() passes along any override, and reading
+    // those columns (rather than the frozen ghg_kg/calculated_ghgi ones) for a GHG
+    // metric means this always matches the aggregate charts and any future
+    // export under the same filters/factors.
+    var reqFilters = Object.assign({}, filters, efParams());
     var pages = Math.ceil(MAX_SAMPLE_ROWS / PAGE_SIZE);
     var calls = [];
     for (var i = 0; i < pages; i++) {
-      calls.push(apiGet(Object.assign({ mode: 'rows', limit: PAGE_SIZE, offset: i * PAGE_SIZE }, filters)));
+      calls.push(apiGet(Object.assign({ mode: 'rows', limit: PAGE_SIZE, offset: i * PAGE_SIZE }, reqFilters)));
     }
+    var effectiveCol = metric === 'ghg_kg' ? 'ghgs_effective' : metric === 'calculated_ghgi' ? 'ghgi_effective' : null;
     return Promise.all(calls).then(function (results) {
       var values = [];
       results.forEach(function (rows) {
         if (!rows) return;
-        rows.forEach(function (r) { var v = r[metric]; if (v != null && !isNaN(v)) values.push(Number(v)); });
+        rows.forEach(function (r) {
+          var v = effectiveCol ? r[effectiveCol] : r[metric];
+          if (v != null && !isNaN(v)) values.push(Number(v));
+        });
       });
       return values;
     });
@@ -370,8 +420,9 @@
   // ---- metric registry (shared by Comparisons + Map tabs) ----
   var METRICS = [
     { key: 'ghg_kg', label: 'GHG emissions (kg CO2e/yr)', fmt: fmt0 },
+    { key: 'calculated_ghgi', label: 'GHG intensity (kg CO2e/m²/yr)', fmt: fmt1 },
     { key: 'calculated_meui', label: 'MEUI (kWh/m²/yr)', fmt: fmt1 },
-    { key: 'calc_tedi', label: 'TEDI (kWh/m²/yr)', fmt: fmt1 },
+    { key: 'calculated_tedi', label: 'TEDI (kWh/m²/yr)', fmt: fmt1 },
     { key: 'rounded_ach', label: 'Airtightness (ACH50)', fmt: fmt1 },
     { key: 'HEATEDFLOORAREA', label: 'Heated floor area (m²)', fmt: fmt0 },
     { key: 'step_achieved', label: 'Overall step achieved', fmt: fmt1 }
@@ -408,7 +459,7 @@
     loadingState(document.getElementById('chartNlaAvg'));
     fetchAvgByYear('NLA', filters).then(function (rows) { drawAvgByYearBars(document.getElementById('chartNlaAvg'), rows, { key: 'avg', valueFmt: fmt1, label: 'Avg NLA by year' }); });
     loadingState(document.getElementById('chartNlrAvg'));
-    fetchAvgByYear('calc_nlr', filters).then(function (rows) { drawAvgByYearBars(document.getElementById('chartNlrAvg'), rows, { key: 'avg', valueFmt: fmt1, label: 'Avg NLR by year' }); });
+    fetchAvgByYear('calculated_nlr', filters).then(function (rows) { drawAvgByYearBars(document.getElementById('chartNlrAvg'), rows, { key: 'avg', valueFmt: fmt1, label: 'Avg NLR by year' }); });
   }
 
   function renderMeui() {
@@ -430,7 +481,7 @@
 
   function renderTedi() {
     var filters = currentFilters();
-    fetchAvgByYear('calc_tedi', filters).then(function (rows) {
+    fetchAvgByYear('calculated_tedi', filters).then(function (rows) {
       var last = rows[rows.length - 1];
       document.getElementById('kpiTedi').textContent = last ? fmt1(last.avg) : '—';
       drawAvgByYearBars(document.getElementById('chartTediAvg'), rows, { key: 'avg', valueFmt: fmt1, unit: 'kWh/m²/yr', label: 'Avg TEDI by year' });
@@ -440,17 +491,21 @@
       drawStackedBars100(document.getElementById('chartTediStep'), b, { labelFn: function (k) { return labelFor('tedi_step_achieved', k); }, label: 'TEDI step by year' });
     });
     loadingState(document.getElementById('chartTediImpAvg'));
-    fetchAvgByYear('calc_tedi_pct_imp', filters).then(function (rows) {
+    fetchAvgByYear('calculated_tedi_pct_imp', filters).then(function (rows) {
       drawAvgByYearBars(document.getElementById('chartTediImpAvg'), rows, { key: 'avg', valueFmt: function (n) { return fmt1(n) + '%'; }, label: 'Avg TEDI % improvement by year' });
     });
   }
 
   function renderEmissions() {
     var filters = currentFilters();
-    fetchAvgByYear('ghg_kg', filters).then(function (rows) {
+    fetchAvgByYear('ghg_kg', applyCustomFactors(filters, 'ghg_kg')).then(function (rows) {
       var last = rows[rows.length - 1];
       document.getElementById('kpiGhg').textContent = last ? fmt0(last.avg) : '—';
       drawAvgByYearBars(document.getElementById('chartGhgAvg'), rows, { key: 'avg', valueFmt: fmt0, unit: 'kg CO2e/yr', label: 'Avg GHGs by year' });
+    });
+    loadingState(document.getElementById('chartGhgIntensityAvg'));
+    fetchAvgByYear('calculated_ghgi', applyCustomFactors(filters, 'calculated_ghgi')).then(function (rows) {
+      drawAvgByYearBars(document.getElementById('chartGhgIntensityAvg'), rows, { key: 'avg', valueFmt: fmt1, unit: 'kg CO2e/m²/yr', label: 'Avg GHG intensity by year' });
     });
     loadingState(document.getElementById('chartElStep'));
     fetchCategoryByYear('el_achieved', filters).then(function (b) {
@@ -593,6 +648,40 @@
     document.getElementById('mapMetric').addEventListener('change', function () { renderedTabs.map = false; renderActiveTab(); });
   }
 
+  function refreshEfHint() {
+    var hint = document.getElementById('efToggleHint');
+    var active = customFactorsActive();
+    hint.textContent = active ? 'Custom factors in use' : 'Default factors (province-specific electricity)';
+    hint.classList.toggle('custom', active);
+  }
+
+  function initEmissionsFactors() {
+    var toggle = document.getElementById('efToggle'), body = document.getElementById('efBody');
+    toggle.addEventListener('click', function () {
+      var expanded = toggle.getAttribute('aria-expanded') === 'true';
+      toggle.setAttribute('aria-expanded', String(!expanded));
+      body.hidden = expanded;
+    });
+
+    var fields = [['efElec', 'elec'], ['efGas', 'gas'], ['efPropane', 'propane'], ['efOil', 'oil']];
+    fields.forEach(function (pair) {
+      var input = document.getElementById(pair[0]);
+      input.addEventListener('change', function () {
+        var raw = input.value.trim();
+        state.ef[pair[1]] = raw === '' ? null : Number(raw);
+        refreshEfHint();
+        onFiltersChanged();
+      });
+    });
+    document.getElementById('efReset').addEventListener('click', function () {
+      state.ef = { elec: null, gas: null, propane: null, oil: null };
+      fields.forEach(function (pair) { document.getElementById(pair[0]).value = ''; });
+      refreshEfHint();
+      onFiltersChanged();
+    });
+    refreshEfHint();
+  }
+
   var SCOPE_PILLS = [['BC', 'British Columbia'], ['', 'All of Canada'], ['ON', 'Ontario'], ['QC', 'Quebec'], ['AB', 'Alberta']];
   function refreshScopePills() {
     var row = document.getElementById('scopePillRow');
@@ -624,6 +713,7 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     initFilters();
+    initEmissionsFactors();
     initTabs();
     refreshScopePills();
     updateSubtitle();

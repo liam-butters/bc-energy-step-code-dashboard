@@ -113,6 +113,36 @@ header.masthead p.subtitle {
 }
 .reset-btn:hover { background: rgba(255,255,255,0.06); border-color: var(--accent-blue); }
 
+.emissions-factors-panel {
+  margin-bottom: 22px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  overflow: hidden;
+}
+.ef-toggle {
+  width: 100%; display: flex; justify-content: space-between; align-items: center;
+  background: transparent; border: none; color: var(--ink-primary); cursor: pointer;
+  padding: 14px 16px; font: inherit; font-weight: 700; font-size: 0.85rem; font-family: "DM Sans", sans-serif;
+}
+.ef-toggle:hover { background: rgba(255,255,255,0.04); }
+.ef-toggle-hint {
+  font-family: "Montserrat", sans-serif; font-weight: 600; font-size: 0.68rem;
+  letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-secondary);
+}
+.ef-toggle-hint.custom { color: var(--accent-green); }
+.ef-body { padding: 0 16px 16px 16px; border-top: 1px solid var(--border); }
+.ef-note { font-size: 0.8rem; color: var(--ink-secondary); line-height: 1.5; margin: 14px 0; }
+.ef-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.ef-grid label {
+  display: flex; flex-direction: column; gap: 5px;
+  font-family: "Montserrat", sans-serif; font-weight: 600; font-size: 0.68rem;
+  letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-secondary);
+}
+.ef-grid .ef-unit { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--ink-tertiary); }
+.ef-grid input {
+  font: inherit; font-size: 0.85rem; padding: 7px 9px; margin-top: 2px;
+  border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--ink-primary);
+}
+.ef-grid input:focus { outline: 2px solid var(--accent-blue); outline-offset: 1px; }
+
 .scope-pill-row { display: flex; align-items: center; gap: 8px; margin: 0 0 22px 0; flex-wrap: wrap; }
 .scope-pill {
   font-family: "Montserrat", sans-serif; font-weight: 600; font-size: 0.72rem; letter-spacing: 0.04em;

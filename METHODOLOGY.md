@@ -52,7 +52,7 @@ the four fields above.
 Step 3 at ≤ 2.5, with one extra allowance: a non-single-detached house also
 reaches Step 3 at ≤ 3.0 ACH50.
 
-**Calculated NLR (`calc_nlr`)** — Normalized Leakage Rate, computed from
+**Calculated NLR (`calculated_nlr`)** — Normalized Leakage Rate, computed from
 ACH50, house volume and the leakage-area-to-NLA ratio.
 
 **Airtightness step achieved (`airtightness_step`)** — the *best* of the
@@ -62,11 +62,11 @@ measurements gives the home credit for the highest step.
 
 ## TEDI (Thermal Energy Demand Intensity)
 
-**Calculated TEDI (`calc_tedi`)** — auxiliary (space-conditioning) energy
+**Calculated TEDI (`calculated_tedi`)** — auxiliary (space-conditioning) energy
 converted to kWh/m²/yr, divided by heated floor area (or floor area if heated
 floor area isn't available).
 
-**TEDI % improvement (`calc_tedi_pct_imp`)** — the home's total design heat
+**TEDI % improvement (`calculated_tedi_pct_imp`)** — the home's total design heat
 loss compared to a CSA F280 reference house's, as a fraction improved.
 
 **TEDI step achieved (`tedi_step_achieved`)** — Step 3–5 thresholds that vary
@@ -113,16 +113,94 @@ preserves that distinction.
 (`ERSGHG`, reported in tonnes), converted to kilograms. This is the figure
 shown on the Emissions tab and used for province comparisons/the map.
 
-**BC Step Code GHGs (`ghgs_stepcode`)** — a separate, BC-specific
-recalculation of annual GHG emissions directly from the home's fuel
-consumption (electricity, gas, propane, oil), used only to determine Emissions
-Level (EL) below. This can differ slightly from `ghg_kg` because it uses a
-different, Step-Code-specific set of emission factors and a per-unit baseline
-subtraction for multi-unit buildings.
+Two separate from-fuel recalculations of annual GHG emissions exist, built
+from the same four energy inputs
+(`EGHFCONELEC`/`EGHFCONNGAS`/`EGHFCONPROP`/`EGHFCONOIL`) but for different
+purposes — **don't confuse them**:
+
+**BC Step Code GHGs (`ghgs_stepcode`)** — the BC Energy Step Code's own
+Emissions-Level (EL) methodology, used *only* to determine `el_achieved`
+below. Building type and number of dwelling units matter here on purpose: a
+deemed electricity *baseline* (25.623 GJ for a single house, 15.347 GJ ×
+dwelling units for a multi-unit building) is subtracted before converting to
+GHGs, since EL is a per-unit compliance test. This figure is BC-Step-Code-
+specific by definition (only ever meaningful for BC homes, or for comparing
+an outside-BC home against BC's own compliance thresholds) — kept exactly as
+verified against the curated BC workbook, byte-for-byte, and untouched by
+anything below. All four emissions factors here are fixed at the BC Building
+Code's own values (next section) always, with no override option.
+
+**NRCan GHGs (`ghgs_nrcan`)** and **GHG intensity (`calculated_ghgi`)** — a plain
+recalculation with **no baseline subtraction and no building-type/dwelling-
+unit dependency at all** — just each fuel's energy content converted straight
+to GHGs. This (not `ghgs_stepcode`) is what the national dashboard's own
+Emissions-tab charts and its emissions-factors override panel are built on:
+a general building-type-agnostic GHG figure shouldn't change because a home
+happens to be a duplex instead of a single house. `calculated_ghgi` is `ghgs_nrcan`
+divided by heated floor area (`HEATEDFLOORAREA`), falling back to total floor
+area (`FLOORAREA`) for older evaluations that don't record one; null if
+either `ghgs_nrcan` or the area is unavailable.
 
 **Emissions Level achieved (`el_achieved`)** — EL-1 through EL-4, taken as the
 *better* of two separate tests: total `ghgs_stepcode` against a flat threshold
-table, and GHGs-per-floor-area against a second threshold table.
+table, and `ghgs_stepcode`-per-floor-area against a second threshold table.
+
+### How the emissions factors work, and the custom emissions factors option
+
+Both GHGs figures convert each fuel's annual consumption in two steps:
+
+1. **Convert to energy, in GJ** — a fixed physical conversion specific to
+   that fuel's energy content (e.g. 1 kWh = 0.0036 GJ; natural gas ≈
+   26.837 m³/GJ; propane ≈ 39.1 L/GJ; heating oil ≈ 26.178 L/GJ). Never
+   user-adjustable — these are energy-content constants, not a policy choice.
+2. **Multiply by an emissions factor**, in kg CO2e per GJ:
+   - **Combustion fuels (gas/propane/oil)**: a single flat value nationwide
+     — **50 / 59.87 / 72.13 kg CO2e/GJ**, matching the BC Building Code —
+     since combustion chemistry doesn't depend on location.
+   - **Electricity**: varies by province for `ghgs_nrcan`/`calculated_ghgi` — grid
+     carbon intensity differs enormously by province (hydro-heavy grids
+     like BC/QC/MB/NL are near-zero; coal/gas-heavy grids like AB/SK/NS are
+     30-50× higher). Confirmed empirically against NRCan's own `ghg_kg`
+     figure: a single flat factor nationwide understated GHGs by as much as
+     6× for high-carbon-grid provinces; switching to a per-province factor
+     brought every province within ~5-14% of NRCan's own reported figure.
+     Priority per province: that province's **own building code value**
+     where confirmed (currently just BC, **3.06 kg CO2e/GJ**), else
+     **Environment and Climate Change Canada's published federal reference
+     table** (Table 5.1, "Electricity consumption intensities... for 2023
+     and 2024", [canada.ca](https://www.canada.ca/en/environment-climate-change/services/climate-change/pricing-pollution-how-it-will-work/output-based-pricing-system/federal-greenhouse-gas-offset-system/emission-factors-reference-values.html),
+     itself NIR-derived) — see `PROV_ELEC_EF_GJ` in
+     `add_stepcode_columns.py` for the full table and sourcing notes.
+     `ghgs_stepcode` (BC-Step-Code-specific, see above) always uses BC's flat
+     3.06 regardless of province, since it's a BC-only compliance figure.
+   - Only one (2023-2024) vintage of the federal table is used, flat, for
+     all years 2016-2026 — a known, second-order imprecision versus a true
+     per-year series (planned future improvement).
+
+`ghgs_nrcan = Σ (energy in GJ for that fuel) × (that fuel's emissions
+factor)`, rounded to 1 decimal; `calculated_ghgi` divides that by area as above, rounded
+to 3 decimals.
+
+The dashboard's "Emissions factors" panel lets a user override any of the
+four factors for a what-if scenario — entering a value applies that single
+flat number to every home nationwide, overriding even electricity's
+per-province default. Leaving a field blank uses that fuel's default (the
+per-province one, for electricity). **All of this recomputation happens in
+SQL, in the database query itself — not in the dashboard's own JavaScript —
+for both the by-year/province/map charts (`mode=aggregate`) and individual
+rows (`mode=rows`, via always-present `ghgs_effective`/`ghgi_effective`
+columns)**, so a future "export matching the dashboard's current filters"
+feature will automatically reflect whatever emissions factors are active,
+with no separate client-side math to keep in sync. See `buildCustomGhgExpr`
+in `netlify/functions/query.mts`.
+
+**Not yet built:** per-year, per-location emissions factors (BC's government
+publishes these) — for now, the per-province default is a single flat value
+per fuel (not year-specific), and a user override is nationwide (not
+per-province). The architecture (storing each fuel's energy in GJ, separate
+from the emissions factor, plus a per-row `elec_ef_default_gj` default)
+is what would let year/location granularity be added later without
+recomputing anything else.
 
 ## Climate zone & HDD matching
 
@@ -157,10 +235,6 @@ national dashboard, because the underlying column either doesn't exist in
 
 - Design heat loss / heat gain (and per-floor-area versions) — the raw
   HOT2000 fields these need were never pulled into `national.db`.
-- GHG intensity (GHGs per floor area) as its own by-year trend — `ghg_kg` and
-  floor area are both available individually, but the ratio isn't computed as
-  a stored column, so a true population-wide average (not an average of
-  per-home ratios) isn't currently queryable in one call.
 - Water heating fuel, by year — no water-heater-fuel-specific derived column
   exists in `national.db` yet (distinct from the furnace-fuel-based fields
   above).
