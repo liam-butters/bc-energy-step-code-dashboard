@@ -43,6 +43,12 @@
   <label>Climate zone
     <select id="climateZoneFilter" aria-label="Climate zone"></select>
   </label>
+  <label>Year basis
+    <select id="yearBasisFilter" aria-label="Year basis for all 'by year' charts">
+      <option value="year_built">Year built</option>
+      <option value="year_entry">Entry date</option>
+    </select>
+  </label>
   <label>Year from
     <select id="yearFromFilter" aria-label="Year from"></select>
   </label>
@@ -89,7 +95,7 @@
 
 <section id="tab-overview" class="tab-panel" data-panel="overview">
   <div class="chart-row">
-    <div class="chart-card wide"><h3>Entries by year</h3><div class="chart-box" id="chartEntryCount"></div><p class="chart-note">Number of home energy evaluations matching the current filters, by year.</p></div>
+    <div class="chart-card wide"><h3>Entries by year</h3><div class="chart-box" id="chartEntryCount"></div><p class="chart-note">Number of home energy evaluations matching the current filters, by year (basis set below).</p></div>
   </div>
   <div class="chart-row">
     <div class="chart-card wide"><h3>Overall Step Code achieved, by year</h3><div class="chart-box" id="chartOverallStep"></div><p class="chart-note">% of homes in that year at each overall BC Energy Step Code step (where applicable to the selected scope).</p></div>

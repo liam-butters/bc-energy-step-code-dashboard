@@ -311,16 +311,32 @@ def normalize_house_type(raw):
     return HOUSE_TYPE_FIXES.get(name, name)
 
 
-def normalize_year(raw):
+def normalize_year(raw, min_year=MIN_PLAUSIBLE_YEAR):
+    # min_year defaults to MIN_PLAUSIBLE_YEAR (1990), correct for an
+    # evaluation-program date (ENTRYDATE) but wrong for YEARBUILT - a home's
+    # construction year routinely predates 1990 (most existing-home D/E
+    # evaluations are of older housing stock; this was confirmed as a real
+    # bug - it silently nulled 61% of YEARBUILT values, including ordinary
+    # homes from the 1900s-1980s, not just rare historical ones). Callers
+    # normalizing YEARBUILT must pass an explicit, much lower min_year (see
+    # YEARBUILT_MIN_PLAUSIBLE_YEAR).
     if not raw:
         return None
     try:
         y = int(float(raw))
     except ValueError:
         return None
-    if y < MIN_PLAUSIBLE_YEAR or y > MAX_PLAUSIBLE_YEAR:
+    if y < min_year or y > MAX_PLAUSIBLE_YEAR:
         return None
     return y
+
+
+# Canada's oldest still-standing, still-evaluated housing stock dates to the
+# 1600s (early Quebec colonial settlement) - confirmed in national.db's own
+# YEARBUILT data (plausible values as low as 1632). A floor this low only
+# exists to catch genuine data-entry garbage (observed: "19", "1070" - 2
+# rows out of 2,386,987) without excluding real historical homes.
+YEARBUILT_MIN_PLAUSIBLE_YEAR = 1600
 
 
 # Excel stores dates as a day count from 1899-12-30 (the epoch is a day

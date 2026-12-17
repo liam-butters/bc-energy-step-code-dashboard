@@ -27,11 +27,17 @@ file's history/conversation notes for the pilot results (404,541 rows,
 577MB for that year alone with this column set).
 
 Usage:
-    python build_national.py 2016.csv 2017.csv ... 2025.csv [--dict path] [--limit N]
+    python build_national.py 2016.csv 2017.csv ... 2025.csv [--dict path] [--limit N] [--province XX]
 
 Always a full rebuild: drops and recreates national.db from scratch across
 every CSV passed in, same reasoning as nrcan.db's own build script - the
 source files are the truth, not an accumulating diff.
+
+--province XX (e.g. --province BC) filters to just that province's rows
+while building - for fast local dev/test iteration (BC is ~188K of the full
+2.39M rows, so the whole pipeline runs ~12x faster) without touching the
+full nationwide data on every change. Omit it for the real, full nationwide
+build that actually gets synced to Turso.
 """
 import csv
 import sqlite3
@@ -39,9 +45,27 @@ import sys
 from pathlib import Path
 
 from extract_data import (
-    normalize_city, normalize_house_type, normalize_year, entry_date_to_year,
+    normalize_city, normalize_house_type, normalize_year,
     is_murb, to_float, fossil_fuel_system_label,
+    MIN_PLAUSIBLE_YEAR, MAX_PLAUSIBLE_YEAR, YEARBUILT_MIN_PLAUSIBLE_YEAR,
 )
+
+
+def entry_date_csv_to_year(raw):
+    # Unlike extract_data.py's entry_date_to_year() - which parses the
+    # curated BC workbook's ENTRYDATE as an Excel date serial number -
+    # NRCan's open-data CSVs store ENTRYDATE as a plain "YYYY-MM-DD" string
+    # (confirmed: 100% of all 2,386,987 rows across all 10 years match this
+    # exact format, no other format present). Passing that string straight
+    # into entry_date_to_year() silently returned None for every row (it
+    # does float(raw), which raises on a date string) - this was discovered
+    # as a real bug: year_entry was 100% null in the built database.
+    if not raw or len(raw) < 4 or not raw[:4].isdigit():
+        return None
+    y = int(raw[:4])
+    if y < MIN_PLAUSIBLE_YEAR or y > MAX_PLAUSIBLE_YEAR:
+        return None
+    return y
 
 OUT_PATH = Path(__file__).parent / 'national.db'
 
@@ -145,8 +169,8 @@ def row_from_csv(rowvals, col_types, source_year):
         normalize_city(rowvals.get('CLIENTCITY')),
         (rowvals.get('CLIENTPCODE') or '').strip() or None,
         source_year,
-        normalize_year(rowvals.get('YEARBUILT')),
-        entry_date_to_year(rowvals.get('ENTRYDATE')),
+        normalize_year(rowvals.get('YEARBUILT'), min_year=YEARBUILT_MIN_PLAUSIBLE_YEAR),
+        entry_date_csv_to_year(rowvals.get('ENTRYDATE')),
         normalize_house_type(rowvals.get('TYPEOFHOUSE')),
         1 if is_murb(rowvals.get('UNITSMURBS')) else 0,
         ghg_kg,
@@ -260,6 +284,34 @@ def main():
           f'{len(all_columns)} columns')
     print('Per-file counts:', per_file_counts)
     print('EVALTYPE breakdown:', eval_type_totals)
+
+    # NRCan's open-data downloads are known to sometimes overlap (the same
+    # evaluation can appear in more than one yearly download) - (EVALUATIONSID,
+    # eval_type) is the real business key for "the same evaluation event", so a
+    # count > 1 for the same pair is a genuine duplicate, not a legitimate
+    # separate D/E re-evaluation of the same house (those share evaluations_id
+    # but differ in eval_type). Checked once by hand against a full-row,
+    # all-221-column hash on the full 2016-2025 build and got the same answer
+    # (zero), so this cheaper, indexed check is trusted as the standing
+    # regression guard on every future twice-yearly rebuild instead of
+    # repeating the expensive full hash.
+    conn = sqlite3.connect(OUT_PATH)
+    cur = conn.execute('''
+        SELECT COUNT(*), COALESCE(SUM(c), 0) FROM (
+            SELECT COUNT(*) c FROM national_homes
+            GROUP BY evaluations_id, eval_type
+            HAVING c > 1
+        )
+    ''')
+    dup_groups, dup_rows_total = cur.fetchone()
+    conn.close()
+    if dup_groups:
+        excess = dup_rows_total - dup_groups
+        print(f'\n*** WARNING: {dup_groups} (evaluations_id, eval_type) pairs appear more than once '
+              f'({excess} excess rows) - this looks like NRCan\'s known overlapping-download issue. '
+              f'Investigate before using this build; duplicates should be removed. ***')
+    else:
+        print('Duplicate check: no (evaluations_id, eval_type) pair appears more than once - clean.')
 
 
 if __name__ == '__main__':

@@ -3,5 +3,6 @@ national.db
 national_pilot.db
 national.db-wal
 national.db-shm
+national.db-journal
 node_modules/
 .netlify/

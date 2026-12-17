@@ -28,6 +28,17 @@
 
   var state = {
     province: 'BC', evalType: '', buildingType: '', climateZone: '',
+    // 'year_built' (YEARBUILT's year - when the home was constructed) is the
+    // default basis for every "by year" chart/filter, incl. "Entries by
+    // year" (which should count homes by construction vintage, not by when
+    // NRCan happened to evaluate/publish them). Both year_built and
+    // year_entry (ENTRYDATE's year) are ~100% populated once YEARBUILT's own
+    // normalization bug is fixed (see YEARBUILT_MIN_PLAUSIBLE_YEAR in
+    // extract_data.py) - the earlier ~39%-coverage figure for year_built was
+    // itself a symptom of that bug, not a real data gap. Replaces
+    // source_year (which raw yearly CSV a row came from, not a property of
+    // the home) in this role entirely.
+    yearBasis: 'year_built',
     yearFrom: MIN_YEAR, yearTo: MAX_YEAR,
     ef: { elec: null, gas: null, propane: null, oil: null } // null = use the default for that fuel
   };
@@ -68,6 +79,7 @@
     if (state.evalType) f.eval_type = state.evalType;
     if (state.buildingType) f.building_type = state.buildingType;
     if (state.climateZone) f.climate_zone = state.climateZone;
+    f.year_basis = state.yearBasis;
     f.year_min = state.yearFrom;
     f.year_max = state.yearTo;
     return f;
@@ -96,7 +108,7 @@
   function clearCache() { cache = {}; }
 
   function fetchAvgByYear(metric, filters) {
-    var params = Object.assign({ mode: 'aggregate', group_by: 'source_year', metric: metric }, filters);
+    var params = Object.assign({ mode: 'aggregate', group_by: state.yearBasis, metric: metric }, filters);
     return apiGet(params).then(function (rows) {
       if (!rows) return [];
       return rows.map(function (r) { return { year: r.group_value, avg: r.avg_value, n: r.n }; })
@@ -124,7 +136,7 @@
       }
       var calls = cats.map(function (c) {
         var p = {}; p[categoryCol] = c;
-        return apiGet(Object.assign({ mode: 'aggregate', group_by: 'source_year', metric: 'HEATEDFLOORAREA' }, filters, p))
+        return apiGet(Object.assign({ mode: 'aggregate', group_by: state.yearBasis, metric: 'HEATEDFLOORAREA' }, filters, p))
           .then(function (rows) { return { cat: c, rows: rows || [] }; });
       });
       return Promise.all(calls).then(function (results) {
@@ -605,10 +617,12 @@
     updateSubtitle();
   }
 
+  var YEAR_BASIS_LABEL = { year_entry: 'entry date', year_built: 'year built' };
   function updateSubtitle() {
     var scope = state.province ? PROVINCE_NAME[state.province] : 'All of Canada';
     document.getElementById('subtitle').textContent =
       scope + ' · ' + yearLabel(state.yearFrom) + '–' + yearLabel(state.yearTo) +
+      ' (by ' + YEAR_BASIS_LABEL[state.yearBasis] + ')' +
       (state.evalType ? ' · filtered by evaluation type' : '');
   }
 
@@ -616,6 +630,9 @@
     populateSelect(document.getElementById('provinceFilter'), PROVINCES, state.province);
     document.getElementById('provinceFilter').addEventListener('change', function (e) { state.province = e.target.value; onFiltersChanged(); refreshScopePills(); });
     document.getElementById('evalTypeFilter').addEventListener('change', function (e) { state.evalType = e.target.value; onFiltersChanged(); });
+
+    document.getElementById('yearBasisFilter').value = state.yearBasis;
+    document.getElementById('yearBasisFilter').addEventListener('change', function (e) { state.yearBasis = e.target.value; onFiltersChanged(); });
 
     var buildingTypes = [['', 'All building types'], ['Single Detached', 'Single detached'], ['Multi-unit: Row/townhouse', 'Row / townhouse'], ['Multi-unit: Whole building', 'Multi-unit (whole building)'], ['Multi-unit: Individual unit', 'Multi-unit (individual unit)']];
     populateSelect(document.getElementById('buildingTypeFilter'), buildingTypes, '');
@@ -632,11 +649,15 @@
     document.getElementById('yearToFilter').addEventListener('change', function (e) { state.yearTo = Number(e.target.value); onFiltersChanged(); });
 
     document.getElementById('resetFilters').addEventListener('click', function () {
-      state = { province: 'BC', evalType: '', buildingType: '', climateZone: '', yearFrom: MIN_YEAR, yearTo: MAX_YEAR };
+      state = Object.assign({}, state, {
+        province: 'BC', evalType: '', buildingType: '', climateZone: '',
+        yearBasis: 'year_built', yearFrom: MIN_YEAR, yearTo: MAX_YEAR,
+      });
       document.getElementById('provinceFilter').value = 'BC';
       document.getElementById('evalTypeFilter').value = '';
       document.getElementById('buildingTypeFilter').value = '';
       document.getElementById('climateZoneFilter').value = '';
+      document.getElementById('yearBasisFilter').value = 'year_built';
       document.getElementById('yearFromFilter').value = String(MIN_YEAR);
       document.getElementById('yearToFilter').value = String(MAX_YEAR);
       onFiltersChanged(); refreshScopePills();

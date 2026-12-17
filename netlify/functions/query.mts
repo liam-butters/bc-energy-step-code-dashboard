@@ -12,25 +12,35 @@
 import { createClient } from "@libsql/client/web";
 
 // query-string param -> { column, type }. Only these can be filtered on.
+// year/year_min/year_max are NOT here - they're handled specially in
+// buildWhere()/yearBasisColumn() below, since which raw column they filter
+// (year_built or year_entry) depends on the request's own year_basis param.
 const ALLOWED_FILTERS: Record<string, { column: string; type: "string" | "number"; op?: string }> = {
   province: { column: "PROVINCE", type: "string" },
   eval_type: { column: "eval_type", type: "string" },
-  year: { column: "source_year", type: "number" },
-  year_min: { column: "source_year", type: "number", op: ">=" },
-  year_max: { column: "source_year", type: "number", op: "<=" },
   building_type: { column: "BUILDINGTYPE", type: "string" },
   house_type: { column: "house_type", type: "string" },
   city: { column: "city", type: "string" },
   climate_zone: { column: "climate_zone", type: "number" },
   has_gas: { column: "has_gas", type: "string" },
   has_heat_pump: { column: "has_heat_pump", type: "string" },
+  has_cooling: { column: "has_cooling", type: "string" },
   primary_heating_system: { column: "primary_heating_system", type: "string" },
+  primary_space_heating_fuel: { column: "primary_space_heating_fuel", type: "string" },
   step_achieved: { column: "step_achieved", type: "number" },
+  ach_step: { column: "ach_step", type: "number" },
+  meui_step_achieved: { column: "meui_step_achieved", type: "number" },
+  tedi_step_achieved: { column: "tedi_step_achieved", type: "number" },
+  el_achieved: { column: "el_achieved", type: "number" },
 };
 
-// Columns that may be used as a GROUP BY dimension.
+// Columns that may be used as a GROUP BY dimension. source_year (which raw
+// yearly CSV a row came from - roughly when NRCan published it, not a
+// property of the home) is deliberately NOT here: the "by year" charts group
+// by year_built or year_entry instead (see year_basis), per Liam's request -
+// source_year remains in national_homes only for data-provenance purposes.
 const ALLOWED_GROUP_BY = new Set([
-  "PROVINCE", "eval_type", "source_year", "BUILDINGTYPE", "house_type",
+  "PROVINCE", "eval_type", "year_built", "year_entry", "BUILDINGTYPE", "house_type",
   "city", "climate_zone", "has_gas", "has_heat_pump", "has_cooling", "is_dual_fuel",
   "primary_heating_system", "primary_space_heating_fuel", "step_achieved",
   "tedi_size_bucket", "ach_step", "meui_step_achieved", "tedi_step_achieved",
@@ -58,7 +68,7 @@ const DEFAULT_EMISSIONS_FACTORS = { gas: 50, propane: 59.87, oil: 72.13 };
 // than `SELECT *` over all 214 raw columns.
 const ROW_COLUMNS = [
   "evaluations_id", "eval_type", "eval_type_label", "PROVINCE", "city",
-  "fsa", "source_year", "year_built", "BUILDINGTYPE", "house_type",
+  "fsa", "source_year", "year_built", "year_entry", "BUILDINGTYPE", "house_type",
   "climate_zone", "hdd", "has_gas", "has_heat_pump", "has_cooling",
   "is_dual_fuel", "primary_heating_system", "MEUI", "calculated_meui",
   "TEDI", "calculated_tedi", "ghg_kg", "ghgs_stepcode", "ghgs_nrcan", "calculated_ghgi",
@@ -106,7 +116,7 @@ function buildCustomGhgExpr(params: URLSearchParams, perArea: boolean) {
   return { expr, args };
 }
 
-// mode=aggregate fast path. national_homes is 2.4M rows x 220 columns;
+// mode=aggregate fast path. national_homes is 2.4M rows x 222 columns;
 // AVG/MIN/MAX over any column not covered by a covering index forces
 // SQLite to fetch the full wide row for every matching record (measured:
 // ~60s for a 189k-row single-province AVG with only the group column
@@ -114,15 +124,18 @@ function buildCustomGhgExpr(params: URLSearchParams, perArea: boolean) {
 // metric x group_by combination the dashboard uses would cost a few hundred
 // MB and ~24M extra rows-written (each full-table index build writes one
 // row per table row) - both scarce on Turso's free/low tiers - so instead
-// these three tiny pre-aggregated tables cover every *unfiltered*
-// group_by/metric combination app.js actually requests, rebuilt from
-// scratch (a handful of rows written, not millions) alongside the rest of
-// the pipeline at each twice-yearly data refresh - see build_national.py /
-// add_stepcode_columns.py, which must create agg_by_year, agg_by_province
-// and agg_by_category after any national_homes rebuild. A *filtered*
-// request, or any group_by/metric pair not covered here, falls through to
-// the direct query below unchanged (slow, but correct, and rare relative to
-// the default unfiltered dashboard load this exists to fix).
+// these four tiny pre-aggregated tables cover every unfiltered-or-province-
+// or-eval_type-filtered group_by/metric combination app.js actually
+// requests, rebuilt from scratch (a few thousand rows written, not millions)
+// alongside the rest of the pipeline at each twice-yearly data refresh - see
+// build_national.py / add_stepcode_columns.py / build_summary_tables.py,
+// which must run (in that order) after any national_homes rebuild to
+// (re)create agg_by_year, agg_by_province, agg_by_category and
+// agg_by_year_category. A request this doesn't cover (anything other than
+// province/eval_type/one category dimension, or any group_by/metric pair not
+// covered here) falls through to the direct query below unchanged (slow,
+// but correct, and rare relative to the default dashboard load this exists
+// to fix).
 const YEAR_METRIC_COLS: Record<string, string> = {
   HEATEDFLOORAREA: "heatedfloorarea",
   rounded_ach: "rounded_ach",
@@ -154,35 +167,45 @@ async function fetchSimpleMetric(
   table: string,
   keyCol: string,
   suffix: string,
+  evalTypeKey: string,
 ) {
-  const result = await client.execute(
-    `SELECT "${keyCol}" AS group_value, n, avg_${suffix} AS avg_value, min_${suffix} AS min_value, max_${suffix} AS max_value ` +
-      `FROM ${table} ORDER BY group_value`,
-  );
+  const result = await client.execute({
+    sql:
+      `SELECT "${keyCol}" AS group_value, n, avg_${suffix} AS avg_value, min_${suffix} AS min_value, max_${suffix} AS max_value ` +
+      `FROM ${table} WHERE eval_type = ? ORDER BY group_value`,
+    args: [evalTypeKey],
+  });
   return result.rows;
 }
 
-// agg_by_year is keyed by (source_year, PROVINCE), with PROVINCE =
-// '__ALL__' holding the nationwide rollup row for each year (alongside the
-// one row per real province) - lets a single-province filter (province=BC,
-// the dashboard's own default) hit this table too, not just the fully
-// unfiltered case. agg_by_category is keyed the same way (dimension_name,
-// dimension_value, PROVINCE).
+// agg_by_year is keyed by (year_basis, group_value, province, eval_type),
+// with province/eval_type = '__ALL__' holding the nationwide/all-eval-types
+// rollup row (alongside the one row per real province/eval_type) - lets a
+// single-province filter (province=BC, the dashboard's own default) and/or
+// a single-eval_type filter hit this table too, not just the fully
+// unfiltered case. agg_by_category/agg_by_year_category are keyed the same
+// way on province/eval_type. See build_summary_tables.py for exactly how
+// these are built.
 const ALL_PROVINCES_KEY = "__ALL__";
+const ALL_EVAL_TYPES_KEY = "__ALL__";
 
 // Optionally restricts to a year range - agg_by_year has one row per
-// (source_year, PROVINCE), so narrowing which years come back is just a
-// plain filter on rows that are each already a complete, correct
-// per-year aggregate; it doesn't change any of their values.
+// (year_basis, group_value, province, eval_type), so narrowing which years
+// come back is just a plain filter on rows that are each already a
+// complete, correct per-year aggregate; it doesn't change any of their
+// values. group_value already holds whichever basis (year_built/year_entry)
+// elig.yearBasis selected - the WHERE clause itself never names the basis
+// column, only the row's own year_basis = ? filter (added by each caller)
+// does that.
 function yearRangeClause(elig: FastPathEligibility): { clause: string; args: number[] } {
   const parts: string[] = [];
   const args: number[] = [];
   if (elig.yearMin !== null) {
-    parts.push("source_year >= ?");
+    parts.push("group_value >= ?");
     args.push(elig.yearMin);
   }
   if (elig.yearMax !== null) {
-    parts.push("source_year <= ?");
+    parts.push("group_value <= ?");
     args.push(elig.yearMax);
   }
   return { clause: parts.length ? ` AND ${parts.join(" AND ")}` : "", args };
@@ -192,9 +215,34 @@ async function fetchYearMetric(client: ReturnType<typeof createClient>, suffix: 
   const { clause, args: yearArgs } = yearRangeClause(elig);
   const result = await client.execute({
     sql:
-      `SELECT source_year AS group_value, n, avg_${suffix} AS avg_value, min_${suffix} AS min_value, max_${suffix} AS max_value ` +
-      `FROM agg_by_year WHERE PROVINCE = ?${clause} ORDER BY group_value`,
-    args: [elig.provinceValue ?? ALL_PROVINCES_KEY, ...yearArgs],
+      `SELECT group_value, n, avg_${suffix} AS avg_value, min_${suffix} AS min_value, max_${suffix} AS max_value ` +
+      `FROM agg_by_year WHERE year_basis = ? AND province = ? AND eval_type = ?${clause} ORDER BY group_value`,
+    args: [elig.yearBasis, elig.provinceValue ?? ALL_PROVINCES_KEY, elig.evalTypeValue ?? ALL_EVAL_TYPES_KEY, ...yearArgs],
+  });
+  return result.rows;
+}
+
+// app.js's fetchCategoryByYear issues one call per discovered category
+// value: group_by=<year basis>, metric=HEATEDFLOORAREA (always, every one of
+// the 10 category dimensions), filtered to that one dimension=value pair on
+// top of the usual province/eval_type/year filters - e.g. the "Overall Step
+// Code achieved, by year" chart's 4 requests, one per step_achieved value.
+// Only `n` (the count) is ever read from this specific call shape (see
+// fetchCategoryByYear in app.js - avg/min/max are never used here), so
+// agg_by_year_category only stores counts, not the metric's own avg/min/max.
+async function fetchYearCategoryCount(
+  client: ReturnType<typeof createClient>,
+  dim: string,
+  value: string | number,
+  elig: FastPathEligibility,
+) {
+  const { clause, args: yearArgs } = yearRangeClause(elig);
+  const result = await client.execute({
+    sql:
+      "SELECT group_value, n, NULL AS avg_value, NULL AS min_value, NULL AS max_value " +
+      "FROM agg_by_year_category WHERE dimension_name = ? AND dimension_value = ? AND province = ? AND eval_type = ? AND year_basis = ?" +
+      `${clause} ORDER BY group_value`,
+    args: [dim, value, elig.provinceValue ?? ALL_PROVINCES_KEY, elig.evalTypeValue ?? ALL_EVAL_TYPES_KEY, elig.yearBasis, ...yearArgs],
   });
   return result.rows;
 }
@@ -210,40 +258,52 @@ async function tryFastAggregate(
   elig: FastPathEligibility,
 ) {
   const provinceKey = elig.provinceValue ?? ALL_PROVINCES_KEY;
+  const evalTypeKey = elig.evalTypeValue ?? ALL_EVAL_TYPES_KEY;
   // agg_by_province/agg_by_category have no year breakdown at all - a
-  // restrictive year range can only be honoured when grouping by
-  // source_year itself (handled below via yearRangeClause).
+  // restrictive year range can only be honoured when grouping by the active
+  // year basis itself (handled below via yearRangeClause).
   const yearRestricted = elig.yearMin !== null || elig.yearMax !== null;
 
   // Category discovery: app.js's fetchCategoryByYear always asks for
   // metric=HEATEDFLOORAREA when discovering the distinct values under one
   // of the 10 category dimensions (the per-category-by-year breakdown that
-  // follows is a *filtered* source_year query per value, which isn't
+  // follows is a *filtered* year-basis query per value, which isn't
   // covered here and falls back to the slow path).
   if (groupBy && CATEGORY_DIMS.has(groupBy) && metric === "HEATEDFLOORAREA") {
-    if (yearRestricted) return null;
+    if (yearRestricted || elig.categoryFilter) return null;
     const result = await client.execute({
       sql:
         "SELECT dimension_value AS group_value, n, avg_heatedfloorarea AS avg_value, " +
         "min_heatedfloorarea AS min_value, max_heatedfloorarea AS max_value " +
-        "FROM agg_by_category WHERE dimension_name = ? AND PROVINCE = ? ORDER BY group_value",
-      args: [groupBy, provinceKey],
+        "FROM agg_by_category WHERE dimension_name = ? AND province = ? AND eval_type = ? ORDER BY group_value",
+      args: [groupBy, provinceKey, evalTypeKey],
     });
     return result.rows;
   }
 
   if (groupBy === "PROVINCE") {
     // agg_by_province is nationwide-only (one row per real province, no
-    // __ALL__ rollup) - only usable with no province filter and no year
-    // restriction; a province filter here would be a degenerate "group by
-    // province, filtered to one province" request app.js never makes.
-    if (elig.provinceValue !== null || yearRestricted) return null;
+    // __ALL__ rollup on that axis) - only usable with no province filter and
+    // no year restriction; a province filter here would be a degenerate
+    // "group by province, filtered to one province" request app.js never
+    // makes. An eval_type filter IS honoured (eval_type has its own
+    // '__ALL__' rollup on this table).
+    if (elig.provinceValue !== null || yearRestricted || elig.categoryFilter) return null;
     const suffix = PROVINCE_METRIC_COLS[metric];
     if (!suffix) return null;
-    return fetchSimpleMetric(client, "agg_by_province", "PROVINCE", suffix);
+    return fetchSimpleMetric(client, "agg_by_province", "province", suffix, evalTypeKey);
   }
 
-  if (groupBy !== "source_year") return null;
+  if (groupBy !== elig.yearBasis) return null;
+
+  if (elig.categoryFilter) {
+    // app.js's fetchCategoryByYear only ever pairs a category-dimension
+    // filter with metric=HEATEDFLOORAREA (and only reads `n` from the
+    // result) - agg_by_year_category stores counts only, so anything else
+    // falls through to the direct query.
+    if (metric !== "HEATEDFLOORAREA") return null;
+    return fetchYearCategoryCount(client, elig.categoryFilter.dim, elig.categoryFilter.value, elig);
+  }
 
   if (metric === "ghgs_custom" || metric === "ghgi_custom") {
     const efKeys = ["ef_elec", "ef_gas", "ef_propane", "ef_oil"] as const;
@@ -266,7 +326,7 @@ async function tryFastAggregate(
     // when ef_elec isn't overridden, each row's own elec_ef_default_gj
     // (which varies by province) applies - sum_default_elec_ghgs is
     // precomputed as SUM(energy_elec_gj * elec_ef_default_gj) specifically
-    // so this stays exact even for the PROVINCE='__ALL__' rollup row, which
+    // so this stays exact even for the province='__ALL__' rollup row, which
     // spans every province's different default.
     const rawElec = params.get("ef_elec");
     const elecOverride =
@@ -281,11 +341,11 @@ async function tryFastAggregate(
     const { clause: yearClause, args: yearArgs } = yearRangeClause(elig);
     const result = await client.execute({
       sql:
-        "SELECT source_year AS group_value, n, " +
+        "SELECT group_value, n, " +
         `((${elecExpr}) + sum_energy_gas_gj * ? + sum_energy_propane_gj * ? + sum_energy_oil_gj * ?) / n AS avg_value, ` +
         "NULL AS min_value, NULL AS max_value " +
-        `FROM agg_by_year WHERE PROVINCE = ?${yearClause} ORDER BY group_value`,
-      args: [...elecArgs, ef.gas, ef.propane, ef.oil, provinceKey, ...yearArgs],
+        `FROM agg_by_year WHERE year_basis = ? AND province = ? AND eval_type = ?${yearClause} ORDER BY group_value`,
+      args: [...elecArgs, ef.gas, ef.propane, ef.oil, elig.yearBasis, provinceKey, evalTypeKey, ...yearArgs],
     });
     return result.rows;
   }
@@ -297,6 +357,21 @@ async function tryFastAggregate(
 
 const MAX_ROWS = 500;
 const DEFAULT_ROWS = 100;
+
+// Which raw column the "by year" dashboard charts/filters use for a given
+// request. Liam asked for a toggle between the home's actual YEARBUILT and
+// its ENTRYDATE, replacing source_year (which raw yearly CSV a row came
+// from - not a property of the home itself) in that role entirely.
+// year_built defaults - "by year" here means by the home's construction
+// vintage, not by when NRCan happened to evaluate/publish it. Both bases are
+// ~100% populated (the YEARBUILT field's own normalization bug, now fixed
+// via YEARBUILT_MIN_PLAUSIBLE_YEAR in extract_data.py, was the only reason
+// year_built once looked sparse) - an explicit, invalid, or missing
+// year_basis param all fall back to year_built.
+type YearBasis = "year_built" | "year_entry";
+function yearBasisColumn(params: URLSearchParams): YearBasis {
+  return params.get("year_basis") === "year_entry" ? "year_entry" : "year_built";
+}
 
 function buildWhere(params: URLSearchParams) {
   const clauses: string[] = [];
@@ -312,6 +387,23 @@ function buildWhere(params: URLSearchParams) {
     clauses.push(`"${spec.column}" ${op} ?`);
     args.push(value);
   }
+  // year_min/year_max aren't in ALLOWED_FILTERS - which column they filter
+  // depends on year_basis, decided per-request, not fixed at startup.
+  const basisCol = yearBasisColumn(params);
+  const yearMinRaw = params.get("year_min");
+  if (yearMinRaw !== null && yearMinRaw !== "") {
+    const n = Number(yearMinRaw);
+    if (Number.isNaN(n)) throw new Error("Invalid numeric value for year_min");
+    clauses.push(`"${basisCol}" >= ?`);
+    args.push(n);
+  }
+  const yearMaxRaw = params.get("year_max");
+  if (yearMaxRaw !== null && yearMaxRaw !== "") {
+    const n = Number(yearMaxRaw);
+    if (Number.isNaN(n)) throw new Error("Invalid numeric value for year_max");
+    clauses.push(`"${basisCol}" <= ?`);
+    args.push(n);
+  }
   return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", args };
 }
 
@@ -322,25 +414,54 @@ function buildWhere(params: URLSearchParams) {
 // is active" would send every real request to the slow path, including
 // the unfiltered default view this whole fast path exists for. Only a
 // year_min/year_max that actually narrows below the full data range counts
-// as restrictive.
+// as restrictive. These bounds are reused unchanged for both year bases -
+// they describe app.js's own slider default, not either column's true
+// min/max in the data (year_built/year_entry both have some homes outside
+// 2016-2025; narrowing INTO that wider true range still counts as
+// restrictive and correctly falls through to the slow path).
 const DATA_MIN_YEAR = 2016;
 const DATA_MAX_YEAR = 2025;
 
 interface FastPathEligibility {
   eligible: boolean; // false => always fall through to the direct query
   provinceValue: string | null; // null => the nationwide __ALL__ rollup row
+  evalTypeValue: string | null; // null => the all-eval-types __ALL__ rollup row
+  yearBasis: YearBasis;
   yearMin: number | null; // non-null only when it actually restricts the range
   yearMax: number | null;
+  // app.js's fetchCategoryByYear adds exactly one of these on top of
+  // province/eval_type/year when it fetches a single category's by-year
+  // counts (e.g. step_achieved=3) - value is pre-converted to match
+  // ALLOWED_FILTERS' declared type (number vs string) so it compares
+  // correctly against agg_by_year_category's untyped (CTAS/UNION ALL)
+  // dimension_value column.
+  categoryFilter: { dim: string; value: string | number } | null;
 }
-const NOT_ELIGIBLE: FastPathEligibility = { eligible: false, provinceValue: null, yearMin: null, yearMax: null };
+const NOT_ELIGIBLE: FastPathEligibility = {
+  eligible: false,
+  provinceValue: null,
+  evalTypeValue: null,
+  yearBasis: "year_built",
+  yearMin: null,
+  yearMax: null,
+  categoryFilter: null,
+};
 
-// Any filter other than province/year_min/year_max (building_type, city,
-// has_gas, ...) always falls through - the summary tables have no
-// breakdown for those dimensions. province is the one filter app.js's own
-// default view applies (province=BC), so it's handled specially rather
-// than disqualifying the fast path.
+// Any filter other than province/eval_type/year_min/year_max/year_basis/one
+// category dimension (building_type, city, ...) always falls through - the
+// summary tables have no breakdown for those. province and eval_type are
+// the two filters app.js's own views apply (province=BC by default; eval_type
+// when the "Evaluation type" dropdown narrows to new construction vs.
+// existing homes) - both have their own '__ALL__' rollup row in every
+// summary table precisely so filtering by either one still hits the fast
+// path. A single category-dimension filter is what fetchCategoryByYear's
+// per-value calls add - handled specially rather than disqualifying the
+// fast path.
 function classifyFilters(params: URLSearchParams): FastPathEligibility {
   let provinceValue: string | null = null;
+  let evalTypeValue: string | null = null;
+  let categoryFilter: { dim: string; value: string | number } | null = null;
+  const yearBasis = yearBasisColumn(params);
   for (const key of Object.keys(ALLOWED_FILTERS)) {
     const raw = params.get(key);
     if (raw === null || raw === "") continue;
@@ -348,7 +469,18 @@ function classifyFilters(params: URLSearchParams): FastPathEligibility {
       provinceValue = raw;
       continue;
     }
-    if (key === "year_min" || key === "year_max") continue;
+    if (key === "eval_type") {
+      evalTypeValue = raw;
+      continue;
+    }
+    if (CATEGORY_DIMS.has(key)) {
+      if (categoryFilter !== null) return NOT_ELIGIBLE; // two at once - not a pattern app.js produces
+      const spec = ALLOWED_FILTERS[key];
+      const value = spec.type === "number" ? Number(raw) : raw;
+      if (spec.type === "number" && Number.isNaN(value)) return NOT_ELIGIBLE;
+      categoryFilter = { dim: key, value };
+      continue;
+    }
     return NOT_ELIGIBLE;
   }
   const parseRestrictiveYear = (raw: string | null, bound: number, cmp: (n: number, b: number) => boolean) => {
@@ -358,7 +490,7 @@ function classifyFilters(params: URLSearchParams): FastPathEligibility {
   };
   const yearMin = parseRestrictiveYear(params.get("year_min"), DATA_MIN_YEAR, (n, b) => n > b);
   const yearMax = parseRestrictiveYear(params.get("year_max"), DATA_MAX_YEAR, (n, b) => n < b);
-  return { eligible: true, provinceValue, yearMin, yearMax };
+  return { eligible: true, provinceValue, evalTypeValue, yearBasis, yearMin, yearMax, categoryFilter };
 }
 
 export default async (req: Request) => {
