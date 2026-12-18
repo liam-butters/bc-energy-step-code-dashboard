@@ -307,6 +307,7 @@
     <button class="tab-btn" data-tab="emissions">Emissions</button>
     <button class="tab-btn" data-tab="heating">Heating &amp; cooling</button>
     <button class="tab-btn" data-tab="dhw">Water heating</button>
+    <button class="tab-btn" data-tab="map">Map</button>
   </nav>
 
   <section id="tab-overall" class="tab-panel" data-panel="overall">
@@ -416,6 +417,12 @@
     </div>
   </section>
 
+  <section id="tab-map" class="tab-panel" data-panel="map" hidden>
+    <div class="chart-row">
+      <div class="chart-card wide"><h3>Entries by regional district</h3><div class="chart-box" id="chartRegionMap"></div><p class="chart-note">Number of home energy evaluations matching the current filters, by BC regional district. Homes whose municipality could not be matched to a regional district aren't included. Hover a district for its count.</p></div>
+    </div>
+  </section>
+
   <footer>
     Built from BC Energy Step Code evaluation data (NRCan dataset), aggregated to municipality / year-built level — no individual addresses or identifying details.
     Source and refresh pipeline: <a href="https://github.com/liam-butters/bc-energy-step-code-dashboard">this repository</a>.
@@ -470,6 +477,7 @@
 
   var DATA = null;
   var RAW = [];
+  var REGION_GEO = null;
   var state = {
     cities: [], regions: [], houseTypes: [], climateZones: [], stepAchieved: [], murb: '', yearMode: 'built',
     stat: 'mean', yearFrom: DEFAULT_YEAR_FROM, yearTo: DEFAULT_YEAR_TO, collapseYears: false
@@ -537,6 +545,17 @@
     var avg = {};
     numericKeys.forEach(function (k) { avg[k] = sums[k][1] ? sums[k][0] / sums[k][1] : null; });
     return { count: count, avg: avg, cats: cats };
+  }
+
+  function computeRegionCounts() {
+    var counts = {};
+    for (var i = 0; i < RAW.length; i++) {
+      var cell = RAW[i];
+      if (!cellInRange(cell, state)) continue;
+      if (!cell.region) continue;
+      counts[cell.region] = (counts[cell.region] || 0) + cell.count;
+    }
+    return counts;
   }
 
   function medianOf(sortedArr) {
@@ -865,6 +884,58 @@
     bars.on('mousemove', function (event, d) {
       showTooltip(el, '<b>' + d.category + '</b><br>' + fmt0(d.count) + ' homes (' + d.pct.toFixed(1) + '%)', event.clientX, event.clientY);
     }).on('mouseleave', hideTooltip);
+  }
+
+  function drawRegionMap(el, geo, counts, opts) {
+    opts = opts || {};
+    var width = Math.max(el.clientWidth || 320, 280);
+    var height = Math.round(width * 0.78);
+    var svg = ensureSvg(el, width, height, opts.label);
+    if (!geo || !geo.features || !geo.features.length) { emptyState(svg, width, height, 'Map data not loaded'); return; }
+    var features = geo.features;
+    var pad = 10;
+    var legendH = 26;
+    var projection = d3.geoMercator().fitSize([width - pad * 2, height - pad * 2 - legendH], geo);
+    var path = d3.geoPath().projection(projection);
+    var max = d3.max(features, function (f) { return counts[f.properties.region] || 0; }) || 1;
+    // Entry counts are heavily skewed (Metro Vancouver dwarfs rural
+    // districts), so a linear scale would flatten everything else to near-
+    // white; a sqrt scale keeps the mid/low range visually distinguishable.
+    var scaleT = d3.scaleSqrt().domain([0, max]).range([0, 1]).clamp(true);
+    var interp = d3.interpolateRgb('#e9f1ee', opts.color || COLORS[0]);
+    var color = function (c) { return interp(scaleT(c)); };
+    var g = svg.append('g').attr('transform', 'translate(' + pad + ',' + pad + ')');
+    var cells = g.selectAll('path').data(features).join('path')
+      .attr('d', path)
+      .attr('stroke', 'var(--bg)').attr('stroke-width', 0.75)
+      .style('fill', function (d) {
+        var c = counts[d.properties.region] || 0;
+        return c > 0 ? color(c) : 'var(--grid)';
+      })
+      .style('cursor', 'default');
+    cells.on('mousemove', function (event, d) {
+      var c = counts[d.properties.region] || 0;
+      showTooltip(el, '<b>' + d.properties.region + '</b><br>' + fmt0(c) + ' home' + (c === 1 ? '' : 's'), event.clientX, event.clientY);
+    }).on('mouseleave', hideTooltip);
+
+    // Sequential legend: a short gradient strip from "no data" through the
+    // lightest to darkest value actually on the map, labeled at both ends.
+    var legendY = height - legendH + 6;
+    var legendW = Math.min(220, width - pad * 2 - 90);
+    var gradId = 'regionMapGradient';
+    var defs = svg.append('defs');
+    var grad = defs.append('linearGradient').attr('id', gradId).attr('x1', '0%').attr('x2', '100%');
+    var stopCount = 8;
+    for (var i = 0; i <= stopCount; i++) {
+      grad.append('stop').attr('offset', (i / stopCount * 100) + '%').attr('stop-color', color(max * i / stopCount));
+    }
+    svg.append('rect').attr('x', pad).attr('y', legendY).attr('width', legendW).attr('height', 10).attr('rx', 2)
+      .style('fill', 'url(#' + gradId + ')');
+    svg.append('rect').attr('x', pad + legendW + 14).attr('y', legendY).attr('width', 10).attr('height', 10).attr('rx', 2)
+      .style('fill', 'var(--grid)');
+    svg.append('text').attr('x', pad).attr('y', legendY + 22).style('fill', 'var(--fg-muted)').style('font-size', '0.68rem').text('0');
+    svg.append('text').attr('x', pad + legendW).attr('y', legendY + 22).attr('text-anchor', 'end').style('fill', 'var(--fg-muted)').style('font-size', '0.68rem').text(fmt0(max) + ' homes');
+    svg.append('text').attr('x', pad + legendW + 28).attr('y', legendY + 9).attr('dy', '0.32em').style('fill', 'var(--fg-muted)').style('font-size', '0.68rem').text('No data');
   }
 
   function drawAvgByYearBars(el, yearRows, opts) {
@@ -1230,6 +1301,8 @@
       el = document.getElementById('chartDesignCoolLoadAvg'); if (el) drawAvgByYearBars(el, trend, { key: 'design_cool_load', label: 'Avg design heat gain', valueFmt: fmt0, unit: 'W' });
       el = document.getElementById('chartDesignHeatLossPerAreaAvg'); if (el) drawAvgByYearBars(el, trend, { key: 'design_heat_loss_per_area', label: 'Avg design heat loss per floor area', valueFmt: fmt1, unit: 'W/m²' });
       el = document.getElementById('chartDesignCoolLoadPerAreaAvg'); if (el) drawAvgByYearBars(el, trend, { key: 'design_cool_load_per_area', label: 'Avg design heat gain per floor area', valueFmt: fmt1, unit: 'W/m²' });
+    } else if (tab === 'map') {
+      el = document.getElementById('chartRegionMap'); if (el) drawRegionMap(el, REGION_GEO, computeRegionCounts(), { label: 'Entries by regional district' });
     }
   }
 
@@ -1505,6 +1578,11 @@
   window.addEventListener('resize', function () { renderTab(currentTab); });
 
   // ---- boot ----
+
+  fetch('bc_regional_districts.json').then(function (r) { return r.json(); }).then(function (json) {
+    REGION_GEO = json;
+    if (currentTab === 'map') renderTab('map');
+  }).catch(function () { REGION_GEO = null; });
 
   fetch('data.json').then(function (r) { return r.json(); }).then(function (json) {
     DATA = json;
