@@ -72,6 +72,8 @@
     box-shadow: var(--shadow);
   }
   .filters > label { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem; color: var(--fg-muted); min-width: 0; }
+  .filters > label.checkbox-label { flex-direction: row; align-items: center; gap: 6px; padding-bottom: 6px; }
+  .filters > label.checkbox-label input { width: 15px; height: 15px; accent-color: var(--accent, #2f7d6b); }
   .filters select {
     min-width: 170px;
     font: inherit;
@@ -284,6 +286,10 @@
         <option value="median">Median</option>
       </select>
     </label>
+    <label class="checkbox-label">
+      <input type="checkbox" id="collapseYearsFilter" aria-label="Collapse years, show total">
+      Collapse years (show total)
+    </label>
     <label><span id="yearFromLabel">Year built from</span>
       <select id="yearFromFilter" aria-label="Year from"></select>
     </label>
@@ -466,7 +472,7 @@
   var RAW = [];
   var state = {
     cities: [], regions: [], houseTypes: [], climateZones: [], stepAchieved: [], murb: '', yearMode: 'built',
-    stat: 'mean', yearFrom: DEFAULT_YEAR_FROM, yearTo: DEFAULT_YEAR_TO
+    stat: 'mean', yearFrom: DEFAULT_YEAR_FROM, yearTo: DEFAULT_YEAR_TO, collapseYears: false
   };
   var currentTab = 'overall';
 
@@ -609,13 +615,22 @@
     return { rows: rows, total: total, homeCount: agg.count };
   }
 
+  // When the "Collapse years" filter is on, every matching cell is pooled
+  // into a single "All years" bucket instead of one bucket per year - used
+  // by all four by-year compute functions below so every "by year" chart
+  // collapses the same way with no changes needed at its own call site.
+  var ALL_YEARS_LABEL = 'All years';
+  function yearBucketKey(cell) { return state.collapseYears ? 'all' : cell.year; }
+  function yearBucketLabel(key) { return state.collapseYears ? ALL_YEARS_LABEL : Number(key); }
+
   function computeYearTrend() {
     var byYear = {};
     for (var i = 0; i < RAW.length; i++) {
       var cell = RAW[i];
       if (!cellInRange(cell, state)) continue;
       if (typeof cell.year !== 'number') continue;
-      var acc = byYear[cell.year] || (byYear[cell.year] = { count: 0, num: {} });
+      var yk = yearBucketKey(cell);
+      var acc = byYear[yk] || (byYear[yk] = { count: 0, num: {} });
       acc.count += cell.count;
       for (var ni = 0; ni < NUMERIC_KEYS.length; ni++) {
         var k = NUMERIC_KEYS[ni];
@@ -626,7 +641,7 @@
       }
     }
     var out = Object.keys(byYear).map(function (yearStr) {
-      var year = Number(yearStr), acc = byYear[yearStr];
+      var year = yearBucketLabel(yearStr), acc = byYear[yearStr];
       var row = { year: year, count: acc.count };
       NUMERIC_KEYS.forEach(function (k) {
         var pair = acc.num[k];
@@ -646,7 +661,8 @@
       var cell = RAW[i];
       if (!cellInRange(cell, state)) continue;
       if (typeof cell.year !== 'number') continue;
-      var acc = byYear[cell.year] || (byYear[cell.year] = { count: 0, arr: {} });
+      var yk = yearBucketKey(cell);
+      var acc = byYear[yk] || (byYear[yk] = { count: 0, arr: {} });
       acc.count += cell.count;
       for (var ni = 0; ni < NUMERIC_KEYS.length; ni++) {
         var k = NUMERIC_KEYS[ni];
@@ -656,7 +672,7 @@
       }
     }
     var out = Object.keys(byYear).map(function (yearStr) {
-      var year = Number(yearStr), acc = byYear[yearStr];
+      var year = yearBucketLabel(yearStr), acc = byYear[yearStr];
       var row = { year: year, count: acc.count };
       NUMERIC_KEYS.forEach(function (k) {
         var arr = acc.arr[k];
@@ -685,8 +701,9 @@
       var cell = RAW[i];
       if (!cellInRange(cell, state)) continue;
       if (typeof cell.year !== 'number') continue;
-      var acc = byYear[cell.year] || (byYear[cell.year] = {
-        year: cell.year,
+      var yk = yearBucketKey(cell);
+      var acc = byYear[yk] || (byYear[yk] = {
+        year: yearBucketLabel(yk),
         electricSum: 0, electricCount: 0, electricArr: [],
         gasSum: 0, gasCount: 0, gasArr: []
       });
@@ -733,7 +750,8 @@
       if (typeof cell.year !== 'number') continue;
       var hist = cell.cat && cell.cat[categoryKey];
       if (!hist) continue;
-      var acc = byYear[cell.year] || (byYear[cell.year] = {});
+      var yk = yearBucketKey(cell);
+      var acc = byYear[yk] || (byYear[yk] = {});
       for (var cat in hist) { if (Object.prototype.hasOwnProperty.call(hist, cat)) acc[cat] = (acc[cat] || 0) + hist[cat]; }
     }
 
@@ -770,9 +788,12 @@
       catKeys.forEach(function (c) { keyMap[c] = c; });
     }
 
-    var years = Object.keys(byYear).map(Number).sort(function (a, b) { return a - b; });
-    var rows = years.map(function (year) {
-      var raw = byYear[year];
+    var yearKeys = Object.keys(byYear);
+    yearKeys.sort(function (a, b) { return state.collapseYears ? 0 : Number(a) - Number(b); });
+    var years = yearKeys.map(yearBucketLabel);
+    var rows = yearKeys.map(function (yk2) {
+      var year = yearBucketLabel(yk2);
+      var raw = byYear[yk2];
       var grouped = {};
       finalKeys.forEach(function (k) { grouped[k] = 0; });
       Object.keys(raw).forEach(function (c) { grouped[keyMap[c]] += raw[c]; });
@@ -878,7 +899,7 @@
       .attr('x1', margin.left).attr('x2', width - margin.right)
       .attr('y1', function (d) { return y(d); }).attr('y2', function (d) { return y(d); }).style('stroke', 'var(--grid)');
     g.append('g').attr('transform', 'translate(0,' + (height - margin.bottom) + ')')
-      .call(d3.axisBottom(x).tickSize(0).tickFormat(function (d) { return yearLabel(Number(d)); }))
+      .call(d3.axisBottom(x).tickSize(0).tickFormat(function (d) { return yearLabel(d); }))
       .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('text').style('fill', 'var(--axis)').style('font-size', '0.68rem'); });
     g.append('g').attr('transform', 'translate(' + margin.left + ',0)')
       .call(d3.axisLeft(y).ticks(4).tickFormat(function (d) { return opts.valueFmt(d); }))
@@ -950,7 +971,7 @@
       .attr('x1', margin.left).attr('x2', width - margin.right)
       .attr('y1', function (d) { return y(d); }).attr('y2', function (d) { return y(d); }).style('stroke', 'var(--grid)');
     g.append('g').attr('transform', 'translate(0,' + (height - margin.bottom) + ')')
-      .call(d3.axisBottom(x).tickSize(0).tickFormat(function (d) { return yearLabel(Number(d)); }))
+      .call(d3.axisBottom(x).tickSize(0).tickFormat(function (d) { return yearLabel(d); }))
       .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('text').style('fill', 'var(--axis)').style('font-size', '0.68rem'); });
     g.append('g').attr('transform', 'translate(' + margin.left + ',0)')
       .call(d3.axisLeft(y).ticks(4).tickFormat(function (d) { return opts.valueFmt(d); }))
@@ -1017,7 +1038,7 @@
       .attr('x1', margin.left).attr('x2', width - margin.right)
       .attr('y1', function (d) { return y(d); }).attr('y2', function (d) { return y(d); }).style('stroke', 'var(--grid)');
     g.append('g').attr('transform', 'translate(0,' + (height - margin.bottom) + ')')
-      .call(d3.axisBottom(x).tickSize(0).tickFormat(function (d) { return yearLabel(Number(d)); }))
+      .call(d3.axisBottom(x).tickSize(0).tickFormat(function (d) { return yearLabel(d); }))
       .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('text').style('fill', 'var(--axis)').style('font-size', '0.68rem'); });
     g.append('g').attr('transform', 'translate(' + margin.left + ',0)')
       .call(d3.axisLeft(y).tickValues([0, 50, 100]).tickFormat(function (d) { return d + '%'; }))
@@ -1355,6 +1376,7 @@
     document.getElementById('murbFilter').value = state.murb;
     document.getElementById('yearModeFilter').value = state.yearMode;
     document.getElementById('statFilter').value = state.stat;
+    document.getElementById('collapseYearsFilter').checked = state.collapseYears;
     document.getElementById('yearFromLabel').textContent = state.yearMode === 'entry' ? 'Entry year from' : 'Year built from';
 
     var years = []; for (var y = MIN_YEAR; y <= MAX_YEAR; y++) years.push(y);
@@ -1443,6 +1465,7 @@
   document.getElementById('murbFilter').addEventListener('change', function () { setState({ murb: this.value }); });
   document.getElementById('yearModeFilter').addEventListener('change', function () { switchYearMode(this.value); });
   document.getElementById('statFilter').addEventListener('change', function () { setState({ stat: this.value }); });
+  document.getElementById('collapseYearsFilter').addEventListener('change', function () { setState({ collapseYears: this.checked }); });
   document.getElementById('resetFilters').addEventListener('click', function () {
     document.getElementById('cityMselSearch').value = '';
     closeAllMsels();
@@ -1451,7 +1474,7 @@
     var years = (DATA && DATA.year_modes.built.years || []).filter(function (y) { return typeof y === 'number'; });
     MIN_YEAR = years.length ? Math.min.apply(null, years) : 2014;
     MAX_YEAR = years.length ? Math.max.apply(null, years) : 2026;
-    setState({ cities: [], regions: [], houseTypes: [], climateZones: [], stepAchieved: [], murb: '', stat: 'mean', yearFrom: DEFAULT_YEAR_FROM, yearTo: DEFAULT_YEAR_TO });
+    setState({ cities: [], regions: [], houseTypes: [], climateZones: [], stepAchieved: [], murb: '', stat: 'mean', yearFrom: DEFAULT_YEAR_FROM, yearTo: DEFAULT_YEAR_TO, collapseYears: false });
   });
 
   document.getElementById('tabNav').addEventListener('click', function (event) {
