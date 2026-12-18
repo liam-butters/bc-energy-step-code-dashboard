@@ -110,19 +110,46 @@ preserves that distinction.
 ## Emissions
 
 **GHG emissions, kg (`ghg_kg`)** — NRCan's own official EnerGuide GHG rating
-(`ERSGHG`, reported in tonnes), converted to kilograms. This is the figure
-shown on the Emissions tab and used for province comparisons/the map.
+(`ERSGHG`, reported in tonnes), converted to kilograms. This is NRCan's own
+number, not recomputed by this project.
 
 **BC Step Code GHGs (`ghgs_stepcode`)** — a separate, BC-specific
 recalculation of annual GHG emissions directly from the home's fuel
 consumption (electricity, gas, propane, oil), used only to determine Emissions
-Level (EL) below. This can differ slightly from `ghg_kg` because it uses a
-different, Step-Code-specific set of emission factors and a per-unit baseline
-subtraction for multi-unit buildings.
+Level (EL) below. It always uses the BC Building Code's flat emission factors
+and subtracts a per-unit baseline for multi-unit buildings — this is
+Step-Code-specific by definition (only ever evaluated for BC homes in
+practice), so neither of those is adjustable.
+
+**NRCan-wide GHGs (`ghgs_nrcan`)** and **GHG intensity (`calculated_ghgi`)**
+— a second, building-type-agnostic recalculation used for the Emissions tab's
+charts, the province comparison and the map (not `ghgs_stepcode`, and not
+`ghg_kg`). It applies a province-specific electricity emissions factor
+(`elec_ef_default_gj`; BC uses the same 3.06 kg CO2e/GJ as the BC Building
+Code, every other province/territory uses Canada's National Inventory
+Report/ECCC grid-intensity figures) to the home's raw electricity energy, with
+no baseline subtraction and no dependence on building type or number of
+dwelling units — a plain energy-to-GHG conversion. `calculated_ghgi` is this
+same GHGs figure divided by heated floor area (falling back to floor area
+where heated floor area isn't recorded). Named `calculated_ghgi` rather than
+`ghgi` so it never collides with NRCan's own raw `GHGI` column from the open
+data (SQLite matches column names case-insensitively).
+
+**Custom emissions factors** — each home's per-fuel energy use (electricity,
+natural gas, propane, oil, each already converted to GJ) is stored as its own
+column specifically so a different emissions factor can be substituted at
+query time without re-deriving anything from raw fuel-consumption fields. The
+dashboard's "Emissions factors" control (Emissions tab) lets a user override
+any of the four default factors; GHGs and GHG intensity are then recomputed
+server-side, in SQL, from the stored per-fuel energy columns — never
+client-side — so the figures stay correct however the data is sliced or
+exported.
 
 **Emissions Level achieved (`el_achieved`)** — EL-1 through EL-4, taken as the
 *better* of two separate tests: total `ghgs_stepcode` against a flat threshold
-table, and GHGs-per-floor-area against a second threshold table.
+table, and GHGs-per-floor-area against a second threshold table. This is a
+BC Step Code compliance metric, so it always uses `ghgs_stepcode` (BC's fixed
+emission factors), never `ghgs_nrcan` or a custom emissions factor override.
 
 ## Climate zone & HDD matching
 
@@ -157,13 +184,12 @@ national dashboard, because the underlying column either doesn't exist in
 
 - Design heat loss / heat gain (and per-floor-area versions) — the raw
   HOT2000 fields these need were never pulled into `national.db`.
-- GHG intensity (GHGs per floor area) as its own by-year trend — `ghg_kg` and
-  floor area are both available individually, but the ratio isn't computed as
-  a stored column, so a true population-wide average (not an average of
-  per-home ratios) isn't currently queryable in one call.
-- Water heating fuel, by year — no water-heater-fuel-specific derived column
-  exists in `national.db` yet (distinct from the furnace-fuel-based fields
-  above).
+- Water heating fuel/type, by year — `PDHWFUEL`/`PDHWTYPE`/`SDHWFUEL`/
+  `SDHWTYPE` are retained as raw columns in `national.db` (see
+  `build_national.py`), but there's no derived water-heater category/chart
+  built on them yet, unlike the furnace-fuel-based fields above. The BC-only
+  dashboard's Water heating tab (see its own `extract_data.py`) has a worked
+  example of the fuel/tank-vs-tankless grouping this would use.
 - "Limiting parameter" (which of airtightness/MEUI/TEDI is holding a home
   back) — this needs per-home computation across three columns at once, which
   the current aggregate query API can't do in a single call; it would need a
