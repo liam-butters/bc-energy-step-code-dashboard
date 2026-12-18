@@ -17,6 +17,7 @@
     --grid: #ececef;
     --axis: #9aa1ab;
     --map-nodata: #d7d9dd;
+    --map-ocean: #cfe3ef;
     --shadow: 0 1px 2px rgba(0,0,0,0.04);
   }
   @media (prefers-color-scheme: dark) {
@@ -31,6 +32,7 @@
       --grid: #262a30;
       --axis: #6b7280;
       --map-nodata: #4a515c;
+      --map-ocean: #1d3a52;
       --shadow: none;
     }
   }
@@ -421,7 +423,7 @@
 
   <section id="tab-map" class="tab-panel" data-panel="map" hidden>
     <div class="chart-row">
-      <div class="chart-card wide"><h3>Entries by regional district</h3><div class="chart-box" id="chartRegionMap"></div><p class="chart-note">Number of home energy evaluations matching the current filters, by BC regional district. Shading and circle size (at each district's centre) both reflect the count - circles make the smaller, dense southern districts visible even where the district's land area is tiny. Homes whose municipality could not be matched to a regional district aren't included. Hover a district or circle for its count, scroll or use the controls to zoom, drag to pan.</p></div>
+      <div class="chart-card wide"><h3>Entries by regional district</h3><div class="chart-box" id="chartRegionMap"></div><p class="chart-note">Number of home energy evaluations matching the current filters, by BC regional district. Shading reflects the count; grey districts have none. Homes whose municipality could not be matched to a regional district aren't included. Hover a district for its count, scroll or use the controls to zoom, drag to pan.</p></div>
     </div>
   </section>
 
@@ -915,6 +917,9 @@
 
     var zoomLayer = svg.append('g');
     var g = zoomLayer.append('g').attr('transform', 'translate(' + pad + ',' + pad + ')');
+    g.append('rect')
+      .attr('x', -pad).attr('y', -pad).attr('width', width).attr('height', height - legendH)
+      .attr('fill', 'var(--map-ocean)');
     var cells = g.selectAll('path').data(features).join('path')
       .attr('d', path)
       .attr('stroke', 'var(--bg)').attr('stroke-width', 0.75)
@@ -924,32 +929,6 @@
     cells.on('mousemove', function (event, d) {
       var c = counts[d.properties.region] || 0;
       showTooltip(el, '<b>' + d.properties.region + '</b><br>' + fmt0(c) + ' home' + (c === 1 ? '' : 's'), event.clientX, event.clientY);
-    }).on('mouseleave', hideTooltip);
-
-    // Proportional symbols on top of the choropleth - BC's entries are
-    // concentrated in a handful of geographically tiny southern districts
-    // (Metro Vancouver, Capital, ...), which stay nearly invisible on a
-    // fill-by-area map no matter how the colour scale is tuned. A circle
-    // sized by count at each district's centroid (area proportional to
-    // value, the standard fix) makes the real distribution legible even
-    // though the polygons themselves can't show it.
-    var maxCount = d3.max(nonZero) || 1;
-    var radius = d3.scaleSqrt().domain([0, maxCount]).range([0, 24]);
-    var centroids = features.map(function (f) {
-      var c = counts[f.properties.region] || 0;
-      return { region: f.properties.region, count: c, xy: path.centroid(f) };
-    }).filter(function (d) { return d.count > 0 && d.xy && !isNaN(d.xy[0]) && !isNaN(d.xy[1]); });
-    var dots = g.selectAll('circle.region-dot').data(centroids).join('circle')
-      .attr('class', 'region-dot')
-      .attr('cx', function (d) { return d.xy[0]; })
-      .attr('cy', function (d) { return d.xy[1]; })
-      .attr('r', function (d) { return radius(d.count); })
-      .attr('fill', opts.color || COLORS[0]).attr('fill-opacity', 0.5)
-      .attr('stroke', opts.color || COLORS[0]).attr('stroke-width', 1.25)
-      .attr('vector-effect', 'non-scaling-stroke')
-      .style('cursor', 'default');
-    dots.on('mousemove', function (event, d) {
-      showTooltip(el, '<b>' + d.region + '</b><br>' + fmt0(d.count) + ' home' + (d.count === 1 ? '' : 's'), event.clientX, event.clientY);
     }).on('mouseleave', hideTooltip);
 
     // Zoom/pan - most of BC's entries sit in a few small southern districts,
