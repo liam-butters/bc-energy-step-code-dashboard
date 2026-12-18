@@ -479,7 +479,8 @@ def dhw_type_group_label(rowvals):
 # rather than forced into a group.
 DHW_SECONDARY_GAS_PRIMARY_LABEL = 'Gas/propane primary, electric secondary'
 DHW_SECONDARY_ELECTRIC_PRIMARY_LABEL = 'Electric primary, gas/propane secondary'
-DHW_SECONDARY_SAME_FUEL_LABEL = 'Same fuel for both'
+DHW_SECONDARY_BOTH_ELECTRIC_LABEL = 'Both electric'
+DHW_SECONDARY_BOTH_GAS_LABEL = 'Both gas/propane'
 
 
 def dhw_secondary_combo_label(rowvals):
@@ -502,7 +503,7 @@ def dhw_secondary_combo_label(rowvals):
     if pri_group is None or sec_group is None:
         return None
     if pri_group == sec_group:
-        return DHW_SECONDARY_SAME_FUEL_LABEL
+        return DHW_SECONDARY_BOTH_ELECTRIC_LABEL if pri_group == 'electric' else DHW_SECONDARY_BOTH_GAS_LABEL
     return DHW_SECONDARY_GAS_PRIMARY_LABEL if pri_group == 'gas' else DHW_SECONDARY_ELECTRIC_PRIMARY_LABEL
 
 

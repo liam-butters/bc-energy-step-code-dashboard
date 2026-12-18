@@ -587,16 +587,23 @@
   // the mix of fuel combos among homes that have a secondary water heater -
   // not a by-year trend, since the sample is small enough (a few percent of
   // homes) that splitting it further by year would be mostly noise.
-  var DHW_SECONDARY_COMBO_ORDER = ['Gas/propane primary, electric secondary', 'Electric primary, gas/propane secondary', 'Same fuel for both'];
-  // Short labels for the hbar chart's narrow label column - the chart-note
-  // below spells out the full "primary vs. secondary" framing.
-  var DHW_SECONDARY_COMBO_SHORT = { 'Gas/propane primary, electric secondary': 'Gas \u2192 electric', 'Electric primary, gas/propane secondary': 'Electric \u2192 gas', 'Same fuel for both': 'Same fuel' };
+  var DHW_SECONDARY_COMBO_ORDER = ['Both electric', 'Both gas/propane', 'Gas/propane primary, electric secondary', 'Electric primary, gas/propane secondary'];
+  // "-> " reads as "primary -> secondary" (spelled out in the chart note
+  // below); electric/gas colors match FUEL_SPLIT_COLORS above, the two
+  // switching categories get their own colors so all 4 rows are distinct.
+  var DHW_SECONDARY_COMBO_DISPLAY = {
+    'Both electric': { label: 'Both electric', color: '#2f7d6b' },
+    'Both gas/propane': { label: 'Both gas/propane', color: '#c76b4a' },
+    'Gas/propane primary, electric secondary': { label: 'Gas primary \u2192 electric secondary', color: '#3a6ea5' },
+    'Electric primary, gas/propane secondary': { label: 'Electric primary \u2192 gas secondary', color: '#9b6bb5' }
+  };
   function computeDhwSecondaryBreakdown() {
     var agg = aggregateCells(RAW, state, [], ['dhw_secondary_combo']);
     var cats = agg.cats.dhw_secondary_combo || {};
     var total = Object.keys(cats).reduce(function (a, k) { return a + cats[k]; }, 0);
     var rows = DHW_SECONDARY_COMBO_ORDER.filter(function (k) { return cats[k]; }).map(function (k) {
-      return { category: DHW_SECONDARY_COMBO_SHORT[k] || k, count: cats[k], pct: total ? 100 * cats[k] / total : 0 };
+      var disp = DHW_SECONDARY_COMBO_DISPLAY[k] || { label: k };
+      return { category: disp.label, color: disp.color, count: cats[k], pct: total ? 100 * cats[k] / total : 0 };
     });
     return { rows: rows, total: total, homeCount: agg.count };
   }
@@ -815,7 +822,7 @@
     var height = Math.max(60, rows.length * rowH + 20);
     var svg = ensureSvg(el, width, height, opts.label);
     if (!rows.length) { emptyState(svg, width, height); return; }
-    var labelW = Math.min(width * 0.42, 150);
+    var labelW = Math.min(width * (opts.labelWFrac || 0.42), opts.labelW || 150);
     var valueW = 54;
     var left = labelW + 10;
     var right = width - valueW - 10;
@@ -829,7 +836,7 @@
     var bars = rowSel.append('rect')
       .attr('x', left).attr('y', 2).attr('height', rowH - 8)
       .attr('width', function (d) { return Math.max(1, x(d.count)); })
-      .style('fill', COLORS[0]).attr('rx', 3);
+      .style('fill', function (d) { return d.color || COLORS[0]; }).attr('rx', 3);
     rowSel.append('text').attr('x', function (d) { return left + x(d.count) + 6; }).attr('y', rowH / 2).attr('dy', '0.32em')
       .style('fill', 'var(--fg-muted)').style('font-size', '0.76rem')
       .text(function (d) { return fmt0(d.count) + ' (' + d.pct.toFixed(0) + '%)'; });
@@ -1174,8 +1181,8 @@
       el = document.getElementById('chartDhwFuel'); if (el) drawStackedBars100(el, computeYearCategoryBreakdown('dhw_fuel'), { label: 'DHW fuel' });
       el = document.getElementById('chartDhwTypeGroup'); if (el) drawStackedBars100(el, computeYearCategoryBreakdown('dhw_type_group'), { label: 'Water heater type', legendCols: 2 });
       var dhwSecondary = computeDhwSecondaryBreakdown();
-      el = document.getElementById('chartDhwSecondaryCombo'); if (el) drawHBars(el, dhwSecondary.rows, { label: 'Secondary water heater fuel mix' });
-      setText('dhwSecondaryNote', dhwSecondary.homeCount ? fmt1(100 * dhwSecondary.total / dhwSecondary.homeCount) + '% of homes (' + fmt0(dhwSecondary.total) + ' of ' + fmt0(dhwSecondary.homeCount) + ') have a secondary water heater with a known fuel. Of those, shown above: how often it runs on a different fuel than the primary unit, and in which direction.' : 'No homes with a secondary water heater in the current selection.');
+      el = document.getElementById('chartDhwSecondaryCombo'); if (el) drawHBars(el, dhwSecondary.rows, { label: 'Secondary water heater fuel mix', labelW: 260, labelWFrac: 0.5 });
+      setText('dhwSecondaryNote', dhwSecondary.homeCount ? fmt1(100 * dhwSecondary.total / dhwSecondary.homeCount) + '% of homes (' + fmt0(dhwSecondary.total) + ' of ' + fmt0(dhwSecondary.homeCount) + ') have a secondary water heater with a known fuel. "Primary \u2192 secondary" means the first fuel named is the main water heater and the second is the backup/second unit - e.g. "Gas primary \u2192 electric secondary" is a gas primary unit with an electric secondary.' : 'No homes with a secondary water heater in the current selection.');
     } else if (tab === 'overall') {
       trend = yearTrend();
       el = document.getElementById('chartEntryCount'); if (el) drawAvgByYearBars(el, trend, { key: 'count', label: 'Entries', valueFmt: fmt0 });
