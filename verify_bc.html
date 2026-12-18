@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BC dashboard vs. national.db - verification</title>
+<meta name="robots" content="noindex">
+<style>
+  :root {
+    --bg: #14161a; --panel: #1b1e23; --fg: #e8e9eb; --fg-muted: #9aa1ab;
+    --border: #2b2f36; --accent: #52b095; --accent-soft: rgba(82,176,149,0.16);
+    --good: #52b095; --warn: #d7a33e; --bad: #d16b5a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: var(--bg); color: var(--fg); font: 14px/1.4 -apple-system, Segoe UI, Arial, sans-serif; }
+  h1 { font-size: 1.3rem; margin: 0 0 6px; }
+  p.lede { color: var(--fg-muted); max-width: 800px; margin: 0 0 20px; }
+  .note { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; margin-bottom: 20px; color: var(--fg-muted); font-size: 0.86rem; }
+  .note b { color: var(--fg); }
+  .metric-card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; margin-bottom: 18px; }
+  .metric-card h2 { font-size: 1rem; margin: 0 0 4px; }
+  .metric-card .desc { color: var(--fg-muted); font-size: 0.8rem; margin: 0 0 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+  th, td { padding: 5px 10px; text-align: right; border-bottom: 1px solid var(--border); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--fg-muted); font-weight: 600; font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.02em; }
+  td.diff-good { color: var(--good); }
+  td.diff-warn { color: var(--warn); }
+  td.diff-bad { color: var(--bad); font-weight: 600; }
+  td.muted { color: var(--fg-muted); }
+  #status { color: var(--fg-muted); }
+  .legend { display: flex; gap: 18px; font-size: 0.78rem; color: var(--fg-muted); margin-bottom: 18px; }
+  .legend span.dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+</style>
+</head>
+<body>
+  <h1>BC dashboard vs. national.db - verification</h1>
+  <p class="lede">Compares the original BC dashboard's <code>data.json</code> (built from the curated workbook) against the local <code>national.db</code> rebuild, both filtered to BC, new-construction, final as-built evaluations (<code>eval_type = 'N'</code>), grouped by year built. Re-run <code>export_verify_bc.py</code> after rebuilding national.db, then reload this page, to re-check.</p>
+  <div class="legend">
+    <span><span class="dot" style="background:var(--good)"></span>&le; 3% difference</span>
+    <span><span class="dot" style="background:var(--warn)"></span>3-10% difference</span>
+    <span><span class="dot" style="background:var(--bad)"></span>&gt; 10% difference</span>
+  </div>
+  <div id="status">Loading...</div>
+  <div id="content"></div>
+
+<script>
+(function () {
+  var ORIGINAL_DATA_URL = 'https://liam-butters.github.io/bc-energy-step-code-dashboard/data.json';
+  var NATIONAL_DATA_URL = 'verify_bc_national.json';
+
+  function fmt0(n) { return n == null ? '\u2014' : Math.round(n).toLocaleString(); }
+  function fmt2(n) { return n == null ? '\u2014' : n.toFixed(2); }
+  function pct1(n) { return n == null ? '\u2014' : (n * 100).toFixed(1) + '%'; }
+
+  function diffClass(pct) {
+    var a = Math.abs(pct);
+    if (a <= 0.03) return 'diff-good';
+    if (a <= 0.10) return 'diff-warn';
+    return 'diff-bad';
+  }
+
+  function buildMetricTable(title, desc, years, origByYear, natByYear, key, fmt) {
+    var card = document.createElement('div');
+    card.className = 'metric-card';
+    var h2 = document.createElement('h2'); h2.textContent = title; card.appendChild(h2);
+    var p = document.createElement('p'); p.className = 'desc'; p.textContent = desc; card.appendChild(p);
+    var table = document.createElement('table');
+    var thead = '<thead><tr><th>Year</th><th>Original</th><th>National (BC)</th><th>Diff</th></tr></thead>';
+    var rows = years.map(function (y) {
+      var o = origByYear[y] && origByYear[y][key];
+      var n = natByYear[y] && natByYear[y][key];
+      var hasBoth = o != null && n != null && o !== 0;
+      var diffPct = hasBoth ? (n - o) / o : null;
+      var cls = diffPct == null ? 'muted' : diffClass(diffPct);
+      return '<tr><td>' + y + '</td><td>' + fmt(o) + '</td><td>' + fmt(n) + '</td>' +
+        '<td class="' + cls + '">' + (diffPct == null ? '\u2014' : (diffPct >= 0 ? '+' : '') + (diffPct * 100).toFixed(1) + '%') + '</td></tr>';
+    }).join('');
+    table.innerHTML = thead + '<tbody>' + rows + '</tbody>';
+    card.appendChild(table);
+    return card;
+  }
+
+  function buildStepTable(years, origByYear, natByYear) {
+    var card = document.createElement('div');
+    card.className = 'metric-card';
+    card.innerHTML = '<h2>Overall step achieved (% of homes)</h2>' +
+      '<p class="desc">Step 3/4/5/Fail share of homes that year. Compares shares, not raw counts, since the national rebuild picks up additional homes for the most recent years as NRCan\u2019s open-data releases catch up (see note below) - that affects totals, not the step mix.</p>';
+    var table = document.createElement('table');
+    var thead = '<thead><tr><th>Year</th><th colspan="2">Fail</th><th colspan="2">Step 3</th><th colspan="2">Step 4</th><th colspan="2">Step 5</th></tr>' +
+      '<tr><th></th><th>Orig</th><th>Nat</th><th>Orig</th><th>Nat</th><th>Orig</th><th>Nat</th><th>Orig</th><th>Nat</th></tr></thead>';
+    var rows = years.map(function (y) {
+      var o = origByYear[y], n = natByYear[y];
+      var oTotal = o ? (o.stepfail + o.step3 + o.step4 + o.step5) : 0;
+      var nTotal = n ? (n.step0 + n.step3 + n.step4 + n.step5) : 0;
+      function cell(oc, nc) {
+        var op = oTotal ? oc / oTotal : null, np = nTotal ? nc / nTotal : null;
+        return '<td>' + pct1(op) + '</td><td>' + pct1(np) + '</td>';
+      }
+      return '<tr><td>' + y + '</td>' +
+        cell(o ? o.stepfail : 0, n ? n.step0 : 0) +
+        cell(o ? o.step3 : 0, n ? n.step3 : 0) +
+        cell(o ? o.step4 : 0, n ? n.step4 : 0) +
+        cell(o ? o.step5 : 0, n ? n.step5 : 0) +
+        '</tr>';
+    }).join('');
+    table.innerHTML = thead + '<tbody>' + rows + '</tbody>';
+    card.appendChild(table);
+    return card;
+  }
+
+  Promise.all([
+    fetch(ORIGINAL_DATA_URL).then(function (r) { return r.json(); }),
+    fetch(NATIONAL_DATA_URL).then(function (r) { return r.json(); })
+  ]).then(function (results) {
+    var orig = results[0], nat = results[1];
+    document.getElementById('status').textContent =
+      'Original: "' + (orig.source_file || 'data.json') + '" (extracted ' + (orig.generated_at || '?').slice(0, 10) + '). ' +
+      'National: ' + nat.source + ' (exported ' + (nat.generated_at || '?').slice(0, 10) + ').';
+
+    var cells = orig.year_modes.built.cells;
+    var origByYear = {};
+    cells.forEach(function (c) {
+      var y = c.year;
+      if (typeof y !== 'number') return;
+      var acc = origByYear[y] || (origByYear[y] = { count: 0, meui: [0, 0], tedi: [0, 0], ghg: [0, 0], ghg_intensity: [0, 0], step3: 0, step4: 0, step5: 0, stepfail: 0 });
+      acc.count += c.count;
+      ['meui', 'tedi', 'ghg', 'ghg_intensity'].forEach(function (k) {
+        var v = c.num && c.num[k];
+        if (v) { acc[k][0] += v[0]; acc[k][1] += v[1]; }
+      });
+      var hist = (c.cat && c.cat.step_achieved) || {};
+      acc.step3 += hist['3'] || 0; acc.step4 += hist['4'] || 0; acc.step5 += hist['5'] || 0; acc.stepfail += hist['0'] || 0;
+    });
+    var origAvg = {};
+    Object.keys(origByYear).forEach(function (y) {
+      var a = origByYear[y];
+      origAvg[y] = { count: a.count, step3: a.step3, step4: a.step4, step5: a.step5, stepfail: a.stepfail };
+      ['meui', 'tedi', 'ghg', 'ghg_intensity'].forEach(function (k) { origAvg[y][k] = a[k][1] ? a[k][0] / a[k][1] : null; });
+    });
+
+    var natByYear = {};
+    nat.rows.forEach(function (r) {
+      natByYear[r.year] = { count: r.count, meui: r.meui, tedi: r.tedi, ghg: r.ghg, ghg_intensity: r.ghg_intensity, step3: r.step3, step4: r.step4, step5: r.step5, step0: r.stepfail };
+    });
+
+    var years = Array.from(new Set(Object.keys(origAvg).map(Number).concat(Object.keys(natByYear).map(Number)))).sort(function (a, b) { return a - b; });
+
+    var content = document.getElementById('content');
+    content.appendChild(buildMetricTable('Entries (count)', 'Total homes evaluated that year. A growing gap in 2024-2025 is expected - NRCan\u2019s open-data CSVs keep gaining rows for recent years as more evaluations are entered after the fact; the workbook is a fixed-date snapshot.', years, origAvg, natByYear, 'count', fmt0));
+    content.appendChild(buildMetricTable('Avg. MEUI (kWh/m\u00b2/yr)', 'calculated_meui (national.db) vs. the workbook\u2019s own MEUI column.', years, origAvg, natByYear, 'meui', fmt2));
+    content.appendChild(buildMetricTable('Avg. TEDI (kWh/m\u00b2/yr)', 'calculated_tedi (national.db) vs. the workbook\u2019s own TEDI column.', years, origAvg, natByYear, 'tedi', fmt2));
+    content.appendChild(buildMetricTable('Avg. GHGs (kg CO2e/yr)', 'ghgs_stepcode (BC-specific emissions factors, national.db) vs. the workbook\u2019s own GHGs column.', years, origAvg, natByYear, 'ghg', fmt0));
+    content.appendChild(buildMetricTable('Avg. GHG intensity (kg CO2e/m\u00b2/yr)', 'ghgs_stepcode / heated floor area (national.db) vs. the workbook\u2019s own GHGs / HEATEDFLOORAREA. Not the calculated_ghgi column stored in national.db, which deliberately uses ghgs_nrcan instead for AHJ/municipal comparisons.', years, origAvg, natByYear, 'ghg_intensity', fmt2));
+    content.appendChild(buildStepTable(years, origAvg, natByYear));
+
+    var note = document.createElement('div');
+    note.className = 'note';
+    note.innerHTML = '<b>Reading this:</b> 2021-2023 should match within a percent or two across every metric - that confirms the calculation logic (MEUI, TEDI, GHGs, GHG intensity, step classification) mirrors the original workbook. 2024-2025 counts run higher in national.db because it pulls NRCan\u2019s latest open-data releases, which keep gaining rows for recent years as more evaluations are entered after the fact; the workbook is a fixed-date snapshot from when it was last extracted. That is a data-completeness difference, not a calculation difference - the per-home averages above should still track closely even where counts diverge.';
+    content.appendChild(note);
+  }).catch(function (err) {
+    document.getElementById('status').textContent = 'Failed to load: ' + err.message;
+  });
+})();
+</script>
+</body>
+</html>

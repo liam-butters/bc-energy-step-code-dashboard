@@ -1,0 +1,151 @@
+{
+  "generated_at": "2026-12-18T16:35:43.800867+00:00",
+  "source": "national.db (local rebuild of NRCan open data, 2016-2025 CSVs), filtered to PROVINCE=BC and eval_type=N (final as-built evaluation only, matching the curated workbook pipeline)",
+  "note": "ghg_intensity here is ghgs_stepcode (BC-specific emissions factors) divided by heated floor area (falls back to gross floor area) - matching the original workbook formula. The calculated_ghgi column stored in national.db intentionally uses ghgs_nrcan instead (NRCan-standard EFs, for AHJ/municipal comparisons) and is NOT comparable to the original dashboard GHG intensity chart.",
+  "rows": [
+    {
+      "year": 2014,
+      "count": 113,
+      "meui": 136.87805309734512,
+      "tedi": 29.32,
+      "ghg": 2707.153982300885,
+      "ghg_intensity": 8.657672353227676,
+      "step5": 0,
+      "step4": 0,
+      "step3": 1,
+      "stepfail": 5
+    },
+    {
+      "year": 2015,
+      "count": 932,
+      "meui": 122.84286480686696,
+      "tedi": 35.1975,
+      "ghg": 1691.4559012875536,
+      "ghg_intensity": 7.456948987464055,
+      "step5": 0,
+      "step4": 1,
+      "step3": 2,
+      "stepfail": 25
+    },
+    {
+      "year": 2016,
+      "count": 1785,
+      "meui": 118.68792717086835,
+      "tedi": 33.827,
+      "ghg": 1616.5129971988797,
+      "ghg_intensity": 6.903254820512842,
+      "step5": 3,
+      "step4": 16,
+      "step3": 55,
+      "stepfail": 378
+    },
+    {
+      "year": 2017,
+      "count": 1848,
+      "meui": 117.630670995671,
+      "tedi": 31.561030534351143,
+      "ghg": 1430.760606060606,
+      "ghg_intensity": 6.589487143773866,
+      "step5": 6,
+      "step4": 16,
+      "step3": 134,
+      "stepfail": 398
+    },
+    {
+      "year": 2018,
+      "count": 1864,
+      "meui": 82.55526824034334,
+      "tedi": 33.7489349112426,
+      "ghg": 1404.4505901287553,
+      "ghg_intensity": 6.665807408977023,
+      "step5": 11,
+      "step4": 142,
+      "step3": 490,
+      "stepfail": 627
+    },
+    {
+      "year": 2019,
+      "count": 2430,
+      "meui": 65.70792592592593,
+      "tedi": 31.995935513169847,
+      "ghg": 1429.9416049382717,
+      "ghg_intensity": 6.577601512770155,
+      "step5": 39,
+      "step4": 297,
+      "step3": 1085,
+      "stepfail": 782
+    },
+    {
+      "year": 2020,
+      "count": 3961,
+      "meui": 59.72057813683413,
+      "tedi": 32.01067663043478,
+      "ghg": 1486.789926786165,
+      "ghg_intensity": 6.550124935675687,
+      "step5": 73,
+      "step4": 588,
+      "step3": 1800,
+      "stepfail": 1219
+    },
+    {
+      "year": 2021,
+      "count": 4992,
+      "meui": 54.02840544871795,
+      "tedi": 32.51074614760746,
+      "ghg": 1646.8937900641026,
+      "ghg_intensity": 6.79949617099855,
+      "step5": 88,
+      "step4": 772,
+      "step3": 2575,
+      "stepfail": 1497
+    },
+    {
+      "year": 2022,
+      "count": 5080,
+      "meui": 50.39349409448819,
+      "tedi": 32.764417916337806,
+      "ghg": 1593.4139566929134,
+      "ghg_intensity": 6.604066531690842,
+      "step5": 90,
+      "step4": 853,
+      "step3": 2644,
+      "stepfail": 1481
+    },
+    {
+      "year": 2023,
+      "count": 5817,
+      "meui": 50.49198727866598,
+      "tedi": 30.723054170249355,
+      "ghg": 1371.3277634519511,
+      "ghg_intensity": 6.045441014931728,
+      "step5": 136,
+      "step4": 1019,
+      "step3": 3375,
+      "stepfail": 1285
+    },
+    {
+      "year": 2024,
+      "count": 5832,
+      "meui": 47.109274691358024,
+      "tedi": 31.248898799313892,
+      "ghg": 990.6268347050755,
+      "ghg_intensity": 4.438282776343628,
+      "step5": 209,
+      "step4": 1116,
+      "step3": 3425,
+      "stepfail": 1080
+    },
+    {
+      "year": 2025,
+      "count": 2607,
+      "meui": 45.817096279248176,
+      "tedi": 29.83968522072937,
+      "ghg": 726.507633294975,
+      "ghg_intensity": 3.080828626581871,
+      "step5": 102,
+      "step4": 570,
+      "step3": 1493,
+      "stepfail": 440
+    }
+  ]
+}
