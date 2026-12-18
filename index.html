@@ -958,22 +958,27 @@
     zoomBtn('\u2212', 'Zoom out', function () { svg.transition().duration(200).call(zoom.scaleBy, 1 / 1.6); });
     zoomBtn('\u21BA', 'Reset view', function () { svg.transition().duration(250).call(zoom.transform, d3.zoomIdentity); });
 
-    // Quantile legend: one swatch per bin, labeled with that bin's value
-    // range, plus a separate "no data" swatch.
+    // Quantile legend: one contiguous bar of swatches, labeled at the bin
+    // boundaries (not under each swatch) so label width never overlaps -
+    // a range like "1,235-10,769" is wider than any one swatch would be.
     var legendY = height - legendH + 10;
     var thresholds = quantile.quantiles ? quantile.quantiles() : [];
     var bounds = [d3.min(nonZero) || 0].concat(thresholds).concat([d3.max(nonZero) || 0]);
-    var sw = 30, swGap = 6, swH = 10;
+    var sw = 42, swH = 10;
     var lx = pad;
     svg.append('text').attr('x', lx).attr('y', legendY - 6).style('fill', 'var(--fg-muted)').style('font-size', '0.68rem').text('Homes (quantile bins)');
     swatches.forEach(function (c, i) {
-      var x = lx + i * (sw + swGap);
-      svg.append('rect').attr('x', x).attr('y', legendY).attr('width', sw).attr('height', swH).attr('rx', 2).style('fill', c);
-      svg.append('text').attr('x', x).attr('y', legendY + swH + 12).style('fill', 'var(--fg-muted)').style('font-size', '0.62rem')
-        .text(fmt0(bounds[i]) + '\u2013' + fmt0(bounds[i + 1]));
+      var x = lx + i * sw;
+      svg.append('rect').attr('x', x).attr('y', legendY).attr('width', sw - 1).attr('height', swH).style('fill', c);
     });
-    var noDataX = lx + swatches.length * (sw + swGap) + 10;
-    svg.append('rect').attr('x', noDataX).attr('y', legendY).attr('width', sw).attr('height', swH).attr('rx', 2).style('fill', 'var(--map-nodata)');
+    bounds.forEach(function (b, i) {
+      var x = lx + i * sw;
+      var anchor = i === 0 ? 'start' : (i === bounds.length - 1 ? 'end' : 'middle');
+      svg.append('text').attr('x', x).attr('y', legendY + swH + 12).attr('text-anchor', anchor)
+        .style('fill', 'var(--fg-muted)').style('font-size', '0.62rem').text(fmt0(b));
+    });
+    var noDataX = lx + swatches.length * sw + 14;
+    svg.append('rect').attr('x', noDataX).attr('y', legendY).attr('width', sw - 1).attr('height', swH).attr('rx', 2).style('fill', 'var(--map-nodata)');
     svg.append('text').attr('x', noDataX).attr('y', legendY + swH + 12).style('fill', 'var(--fg-muted)').style('font-size', '0.62rem').text('No data');
   }
 
