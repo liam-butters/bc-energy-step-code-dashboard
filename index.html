@@ -402,6 +402,10 @@
   <section id="tab-dhw" class="tab-panel" data-panel="dhw" hidden>
     <div class="chart-row">
       <div class="chart-card"><h3>Water heating fuel, by year</h3><div class="chart-box" id="chartDhwFuel"></div></div>
+      <div class="chart-card"><h3>Water heater type, by year</h3><div class="chart-box" id="chartDhwTypeGroup"></div><p class="chart-note">Primary water heater, grouped by fuel (electric vs. gas/propane) and design (storage tank vs. tankless/instantaneous).</p></div>
+    </div>
+    <div class="chart-row">
+      <div class="chart-card wide"><h3>Secondary water heater fuel mix</h3><div class="chart-box" id="chartDhwSecondaryCombo"></div><p class="chart-note" id="dhwSecondaryNote"></p></div>
     </div>
   </section>
 
@@ -577,6 +581,24 @@
       pctHeatPump: hpTotal ? 100 * (hp['Heat Pump'] || 0) / hpTotal : null,
       pctCooled: clTotal ? 100 * (cl['Cooled'] || 0) / clTotal : null
     };
+  }
+
+  // Pools all matching cells (ignoring year, like computeSummary()) to show
+  // the mix of fuel combos among homes that have a secondary water heater -
+  // not a by-year trend, since the sample is small enough (a few percent of
+  // homes) that splitting it further by year would be mostly noise.
+  var DHW_SECONDARY_COMBO_ORDER = ['Gas/propane primary, electric secondary', 'Electric primary, gas/propane secondary', 'Same fuel for both'];
+  // Short labels for the hbar chart's narrow label column - the chart-note
+  // below spells out the full "primary vs. secondary" framing.
+  var DHW_SECONDARY_COMBO_SHORT = { 'Gas/propane primary, electric secondary': 'Gas \u2192 electric', 'Electric primary, gas/propane secondary': 'Electric \u2192 gas', 'Same fuel for both': 'Same fuel' };
+  function computeDhwSecondaryBreakdown() {
+    var agg = aggregateCells(RAW, state, [], ['dhw_secondary_combo']);
+    var cats = agg.cats.dhw_secondary_combo || {};
+    var total = Object.keys(cats).reduce(function (a, k) { return a + cats[k]; }, 0);
+    var rows = DHW_SECONDARY_COMBO_ORDER.filter(function (k) { return cats[k]; }).map(function (k) {
+      return { category: DHW_SECONDARY_COMBO_SHORT[k] || k, count: cats[k], pct: total ? 100 * cats[k] / total : 0 };
+    });
+    return { rows: rows, total: total, homeCount: agg.count };
   }
 
   function computeYearTrend() {
@@ -1150,6 +1172,10 @@
       el = document.getElementById('chartHeatingFuel'); if (el) drawStackedBars100(el, computeYearCategoryBreakdown('heating_fuel'), { label: 'Heating fuel' });
     } else if (tab === 'dhw') {
       el = document.getElementById('chartDhwFuel'); if (el) drawStackedBars100(el, computeYearCategoryBreakdown('dhw_fuel'), { label: 'DHW fuel' });
+      el = document.getElementById('chartDhwTypeGroup'); if (el) drawStackedBars100(el, computeYearCategoryBreakdown('dhw_type_group'), { label: 'Water heater type', legendCols: 2 });
+      var dhwSecondary = computeDhwSecondaryBreakdown();
+      el = document.getElementById('chartDhwSecondaryCombo'); if (el) drawHBars(el, dhwSecondary.rows, { label: 'Secondary water heater fuel mix' });
+      setText('dhwSecondaryNote', dhwSecondary.homeCount ? fmt1(100 * dhwSecondary.total / dhwSecondary.homeCount) + '% of homes (' + fmt0(dhwSecondary.total) + ' of ' + fmt0(dhwSecondary.homeCount) + ') have a secondary water heater with a known fuel. Of those, shown above: how often it runs on a different fuel than the primary unit, and in which direction.' : 'No homes with a secondary water heater in the current selection.');
     } else if (tab === 'overall') {
       trend = yearTrend();
       el = document.getElementById('chartEntryCount'); if (el) drawAvgByYearBars(el, trend, { key: 'count', label: 'Entries', valueFmt: fmt0 });

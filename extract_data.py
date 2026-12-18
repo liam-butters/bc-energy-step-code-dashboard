@@ -432,6 +432,80 @@ def fossil_fuel_system_label(rowvals):
     return FOSSIL_FUEL_ABSENT_LABEL
 
 
+# Primary water heater type, grouped by fuel and by whether it stores hot
+# water in a tank or heats it on demand - built from the PDHWTYPE values
+# actually present in the workbook (checked against real data, not assumed
+# from the field name). "Condensing"/"Condensing heater" are tank-type gas
+# units (as opposed to "Instantaneous (condensing)", the tankless condensing
+# version); "Integrated heat pump" is a tank-type heat pump water heater.
+# Solar and "Not applicable" rows are excluded rather than forced into either
+# bucket.
+DHW_TANK_TYPES = {
+    'conserver tank', 'conventional tank', 'conventional tank (pilot)',
+    'integrated heat pump', 'induced draft fan', 'induced draft fan (pilot)',
+    'heater w/ induced draft fan', 'condensing heater', 'condensing',
+    'direct vent (sealed)', 'direct vent (sealed, pilot)',
+}
+DHW_TANKLESS_TYPES = {'instantaneous (condensing)', 'instantaneous', 'instantaneous (pilot)'}
+DHW_ELECTRIC_FUELS = {'electricity'}
+DHW_GAS_FUELS = {'natural gas', 'propane'}
+
+
+def dhw_type_group_label(rowvals):
+    fuel = rowvals.get('PDHWFUEL')
+    dtype = rowvals.get('PDHWTYPE')
+    if not isinstance(fuel, str) or not isinstance(dtype, str):
+        return None
+    fuel_l, type_l = fuel.strip().lower(), dtype.strip().lower()
+    if fuel_l in DHW_ELECTRIC_FUELS:
+        fuel_group = 'Electric'
+    elif fuel_l in DHW_GAS_FUELS:
+        fuel_group = 'Gas/propane'
+    else:
+        return None
+    if type_l in DHW_TANK_TYPES:
+        design = 'Tank'
+    elif type_l in DHW_TANKLESS_TYPES:
+        design = 'Tankless'
+    else:
+        return None
+    return fuel_group + ' - ' + design
+
+
+# Homes with a secondary water heater (SDHWFUEL not blank/"Not Applicable") -
+# specifically whether the primary and secondary units run on different
+# fuel "groups" (electric vs. gas/propane), and in which direction. Solar/oil
+# combos are rare enough (a handful of rows total) that they're left out
+# rather than forced into a group.
+DHW_SECONDARY_GAS_PRIMARY_LABEL = 'Gas/propane primary, electric secondary'
+DHW_SECONDARY_ELECTRIC_PRIMARY_LABEL = 'Electric primary, gas/propane secondary'
+DHW_SECONDARY_SAME_FUEL_LABEL = 'Same fuel for both'
+
+
+def dhw_secondary_combo_label(rowvals):
+    secondary = rowvals.get('SDHWFUEL')
+    if not isinstance(secondary, str) or secondary.strip().lower() in ('not applicable', 'none', ''):
+        return None
+    primary = rowvals.get('PDHWFUEL')
+    if not isinstance(primary, str):
+        return None
+
+    def fuel_group(v):
+        v = v.strip().lower()
+        if v in DHW_ELECTRIC_FUELS:
+            return 'electric'
+        if v in DHW_GAS_FUELS:
+            return 'gas'
+        return None
+
+    pri_group, sec_group = fuel_group(primary), fuel_group(secondary)
+    if pri_group is None or sec_group is None:
+        return None
+    if pri_group == sec_group:
+        return DHW_SECONDARY_SAME_FUEL_LABEL
+    return DHW_SECONDARY_GAS_PRIMARY_LABEL if pri_group == 'gas' else DHW_SECONDARY_ELECTRIC_PRIMARY_LABEL
+
+
 def collect_median_values(rowvals):
     # Mirrors apply_row()'s own value computation (same fields, same
     # zero-as-missing/derived-ratio handling), but returns plain values
@@ -585,6 +659,12 @@ def main():
             cell['cat']['limiting_param'][limiting] += 1
         fuel_label = fossil_fuel_system_label(rowvals)
         cell['cat']['fossil_fuel_system'][fuel_label] += 1
+        dhw_group = dhw_type_group_label(rowvals)
+        if dhw_group:
+            cell['cat']['dhw_type_group'][dhw_group] += 1
+        dhw_secondary = dhw_secondary_combo_label(rowvals)
+        if dhw_secondary:
+            cell['cat']['dhw_secondary_combo'][dhw_secondary] += 1
         ghg = to_float(rowvals.get('GHGs'))
         floor_area = to_float(rowvals.get('HEATEDFLOORAREA'))
         if ghg and floor_area:
