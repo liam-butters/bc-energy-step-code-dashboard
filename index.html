@@ -1113,10 +1113,24 @@
 
   function setText(id, value) { var el = document.getElementById(id); if (el) el.textContent = value; }
 
+  // Cache every chart-card heading's original text once, up front, so "by
+  // year" can be stripped out (when Collapse years is on) and restored
+  // (when it's off) without losing information on repeated toggles.
+  document.querySelectorAll('.chart-card h3').forEach(function (h3) {
+    if (/by year/i.test(h3.textContent)) h3.setAttribute('data-full-title', h3.textContent);
+  });
+
   function renderKpis() {
     var s = computeSummary();
     var yearVerb = state.yearMode === 'entry' ? 'entered' : 'built';
     var statPrefix = state.stat === 'median' ? 'Median' : 'Avg.';
+    // Restore (or, with Collapse years on, strip "by year" from) every
+    // cached heading first, before the Avg./Median prefix swap below runs
+    // on top of whatever text is now there.
+    document.querySelectorAll('.chart-card h3[data-full-title]').forEach(function (h3) {
+      var full = h3.getAttribute('data-full-title');
+      h3.textContent = state.collapseYears ? full.replace(/,?\s*by year\b/i, '') : full;
+    });
     // kpiGhgLabel/kpiGhgIntensityLabel are deliberately excluded here - GHGs
     // and GHG intensity always show the mean (see computeSummary's
     // avgGHG/avgGhgIntensity), so their label must always stay "Avg.", even
