@@ -191,6 +191,7 @@ def main():
     args = sys.argv[1:]
     dict_path = None
     limit = None
+    province = None
     csv_paths = []
     i = 0
     while i < len(args):
@@ -200,11 +201,14 @@ def main():
         elif args[i] == '--limit':
             limit = int(args[i + 1])
             i += 2
+        elif args[i] == '--province':
+            province = args[i + 1]
+            i += 2
         else:
             csv_paths.append(Path(args[i]))
             i += 1
     if not csv_paths:
-        raise SystemExit('Usage: python build_national.py year1.csv year2.csv ... [--dict path] [--limit N]')
+        raise SystemExit('Usage: python build_national.py year1.csv year2.csv ... [--dict path] [--limit N] [--province XX]')
     if dict_path is None:
         dict_path = csv_paths[0].parent / 'data_dictionary.xlsx'
 
@@ -247,26 +251,30 @@ def main():
             source_year = None  # e.g. "2004-2006.csv"
 
         buf = []
-        file_total = 0
+        file_scanned = 0
+        file_kept = 0
         print(f'Reading {csv_path.name} ...')
         with open(csv_path, encoding='utf-8-sig', newline='') as f:
             reader = csv.DictReader(f)
             for rowvals in reader:
-                file_total += 1
-                if limit and file_total > limit:
+                file_scanned += 1
+                if limit and file_scanned > limit:
                     break
+                if province and (rowvals.get('PROVINCE') or '').strip() != province:
+                    continue
                 row, eval_type = row_from_csv(rowvals, col_types, source_year)
                 eval_type_totals[eval_type] = eval_type_totals.get(eval_type, 0) + 1
                 buf.append(row)
+                file_kept += 1
                 if len(buf) >= 20000:
                     conn.executemany(insert_sql, buf)
                     buf.clear()
             if buf:
                 conn.executemany(insert_sql, buf)
         conn.commit()
-        grand_total += file_total
-        per_file_counts.append((csv_path.name, file_total))
-        print(f'  {csv_path.name}: {file_total} rows (running total {grand_total})')
+        grand_total += file_kept
+        per_file_counts.append((csv_path.name, file_kept))
+        print(f'  {csv_path.name}: {file_kept} rows kept of {file_scanned} scanned (running total {grand_total})')
 
     conn.executemany(
         'INSERT INTO meta (key, value) VALUES (?, ?)',
