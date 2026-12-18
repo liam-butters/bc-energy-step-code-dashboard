@@ -304,6 +304,7 @@
   </nav>
 
   <section id="tab-overall" class="tab-panel" data-panel="overall">
+    <div class="kpi-row"><div class="kpi-card"><span class="kpi-label" id="kpiTotalEntriesLabel">Total entries, current filters</span><span class="kpi-value" id="kpiTotalEntries">—</span><span class="kpi-unit">homes</span></div></div>
     <div class="chart-row">
       <div class="chart-card wide"><h3>Entries by year</h3><div class="chart-box" id="chartEntryCount"></div><p class="chart-note">Number of home energy evaluations matching the current filters, by year.</p></div>
     </div>
@@ -1117,6 +1118,7 @@
       var h3 = box && box.closest('.chart-card') && box.closest('.chart-card').querySelector('h3');
       if (h3) h3.textContent = h3.textContent.replace(/^(Avg\.|Median)/, statPrefix);
     });
+    setText('kpiTotalEntries', fmt0(s.count));
     setText('kpiMeui', fmt1(s.avgMEUI));
     setText('kpiTedi', fmt1(s.avgTEDI));
     setText('kpiAch', fmt2(s.avgACH));
