@@ -16,6 +16,7 @@
     --accent-soft: rgba(47, 125, 107, 0.12);
     --grid: #ececef;
     --axis: #9aa1ab;
+    --map-nodata: #d7d9dd;
     --shadow: 0 1px 2px rgba(0,0,0,0.04);
   }
   @media (prefers-color-scheme: dark) {
@@ -29,6 +30,7 @@
       --accent-soft: rgba(82, 176, 149, 0.16);
       --grid: #262a30;
       --axis: #6b7280;
+      --map-nodata: #4a515c;
       --shadow: none;
     }
   }
@@ -909,7 +911,7 @@
     var nonZero = features.map(function (f) { return counts[f.properties.region] || 0; }).filter(function (c) { return c > 0; });
     var swatches = ['#dcebe6', '#b3d4c9', '#7fb8a7', '#4a9980', '#2f7d6b'];
     var quantile = d3.scaleQuantile().domain(nonZero.length ? nonZero : [0, 1]).range(swatches);
-    var color = function (c) { return c > 0 ? quantile(c) : 'var(--grid)'; };
+    var color = function (c) { return c > 0 ? quantile(c) : 'var(--map-nodata)'; };
 
     var zoomLayer = svg.append('g');
     var g = zoomLayer.append('g').attr('transform', 'translate(' + pad + ',' + pad + ')');
@@ -992,7 +994,7 @@
         .text(fmt0(bounds[i]) + '\u2013' + fmt0(bounds[i + 1]));
     });
     var noDataX = lx + swatches.length * (sw + swGap) + 10;
-    svg.append('rect').attr('x', noDataX).attr('y', legendY).attr('width', sw).attr('height', swH).attr('rx', 2).style('fill', 'var(--grid)');
+    svg.append('rect').attr('x', noDataX).attr('y', legendY).attr('width', sw).attr('height', swH).attr('rx', 2).style('fill', 'var(--map-nodata)');
     svg.append('text').attr('x', noDataX).attr('y', legendY + swH + 12).style('fill', 'var(--fg-muted)').style('font-size', '0.62rem').text('No data');
   }
 
