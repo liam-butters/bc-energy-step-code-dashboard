@@ -56,23 +56,42 @@ export default async (req: Request) => {
     });
   };
 
+  // A single run easily exceeds the 15-minute background-function budget, so
+  // this is resumable: re-triggering (same URL) picks up after the last
+  // step the log shows as "done", instead of starting over. Pass &reset=1
+  // to force a from-scratch run instead (wipes the log and output tables).
+  const forceReset = new URL(req.url).searchParams.get("reset") === "1";
+  const done = new Set<string>();
+  if (!forceReset) {
+    try {
+      const r = await client.execute("SELECT step FROM admin_rebuild_log WHERE status = 'done'");
+      for (const row of r.rows) done.add(String(row.step));
+    } catch {
+      // admin_rebuild_log doesn't exist yet - first run, nothing done.
+    }
+  }
+  const skip = (step: string) => done.has(step);
+
   try {
     await client.execute(`
       CREATE TABLE IF NOT EXISTS admin_rebuild_log (
         ts TEXT, step TEXT, status TEXT, detail TEXT
       )
     `);
-    await client.execute("DELETE FROM admin_rebuild_log");
 
-    for (const t of [
-      "agg_by_year", "agg_by_province", "agg_by_category", "agg_by_year_category",
-      "staging_year_metrics", "staging_province_metrics", "staging_cat_flat",
-    ]) {
-      await client.execute(`DROP TABLE IF EXISTS ${t}`);
+    if (!skip("drop_old")) {
+      await client.execute("DELETE FROM admin_rebuild_log");
+      for (const t of [
+        "agg_by_year", "agg_by_province", "agg_by_category", "agg_by_year_category",
+        "staging_year_metrics", "staging_province_metrics", "staging_cat_flat",
+      ]) {
+        await client.execute(`DROP TABLE IF EXISTS ${t}`);
+      }
+      await mark("drop_old", "done");
     }
-    await mark("drop_old", "done");
 
     // --- year metrics ---
+    if (!skip("stage_year")) {
     await mark("stage_year", "running");
     {
       const cols = YEAR_METRICS.map(([c]) => c).join(", ");
@@ -86,12 +105,15 @@ export default async (req: Request) => {
       `);
     }
     await mark("stage_year", "done");
+    }
 
+    if (!skip("build_year")) {
     await mark("build_year", "running");
     {
       const metricSelect = YEAR_METRICS.map(([c]) => c).join(", ");
       const createCols = YEAR_METRICS.map(([, s]) => `"avg_${s}" REAL, "min_${s}" REAL, "max_${s}" REAL`).join(", ");
       const aggCols = YEAR_METRICS.map(([c, s]) => `AVG(${c}) AS "avg_${s}", MIN(${c}) AS "min_${s}", MAX(${c}) AS "max_${s}"`).join(", ");
+      await client.execute("DROP TABLE IF EXISTS agg_by_year");
       await client.execute(`
         CREATE TABLE agg_by_year (
           year_basis TEXT NOT NULL, group_value INTEGER, province TEXT NOT NULL,
@@ -125,8 +147,10 @@ export default async (req: Request) => {
       await client.execute("CREATE INDEX idx_agg_year_lookup ON agg_by_year(year_basis, province, eval_type, group_value)");
     }
     await mark("build_year", "done");
+    }
 
     // --- province metrics ---
+    if (!skip("stage_province")) {
     await mark("stage_province", "running");
     {
       const cols = PROVINCE_METRICS.map(([c]) => c).join(", ");
@@ -138,12 +162,15 @@ export default async (req: Request) => {
       `);
     }
     await mark("stage_province", "done");
+    }
 
+    if (!skip("build_province")) {
     await mark("build_province", "running");
     {
       const cols = PROVINCE_METRICS.map(([c]) => c).join(", ");
       const createCols = PROVINCE_METRICS.map(([, s]) => `"avg_${s}" REAL, "min_${s}" REAL, "max_${s}" REAL`).join(", ");
       const aggCols = PROVINCE_METRICS.map(([c, s]) => `AVG(${c}) AS "avg_${s}", MIN(${c}) AS "min_${s}", MAX(${c}) AS "max_${s}"`).join(", ");
+      await client.execute("DROP TABLE IF EXISTS agg_by_province");
       await client.execute(`CREATE TABLE agg_by_province (province TEXT NOT NULL, eval_type TEXT NOT NULL, n INTEGER NOT NULL, ${createCols})`);
       const branches: string[] = [];
       for (const etExpr of ["eval_type", `'${ALL}'`]) {
@@ -158,15 +185,19 @@ export default async (req: Request) => {
       await client.execute("CREATE INDEX idx_agg_province_lookup ON agg_by_province(province, eval_type)");
     }
     await mark("build_province", "done");
+    }
 
     // --- category dimensions ---
-    await client.execute(`
-      CREATE TABLE staging_cat_flat (
-        dimension_name TEXT, dimension_value, year_built INTEGER, year_entry INTEGER,
-        province TEXT, eval_type TEXT, heatedfloorarea REAL
-      )
-    `);
+    if (!CATEGORY_DIMS.every((dim) => skip(`stage_cat:${dim}`))) {
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS staging_cat_flat (
+          dimension_name TEXT, dimension_value, year_built INTEGER, year_entry INTEGER,
+          province TEXT, eval_type TEXT, heatedfloorarea REAL
+        )
+      `);
+    }
     for (const dim of CATEGORY_DIMS) {
+      if (skip(`stage_cat:${dim}`)) continue;
       await mark(`stage_cat:${dim}`, "running");
       await client.execute(`
         INSERT INTO staging_cat_flat
@@ -177,8 +208,10 @@ export default async (req: Request) => {
       await mark(`stage_cat:${dim}`, "done");
     }
 
+    if (!skip("build_category")) {
     await mark("build_category", "running");
     {
+      await client.execute("DROP TABLE IF EXISTS agg_by_category");
       await client.execute(`
         CREATE TABLE agg_by_category (
           dimension_name TEXT NOT NULL, dimension_value, province TEXT NOT NULL,
@@ -205,9 +238,12 @@ export default async (req: Request) => {
       await client.execute("CREATE INDEX idx_agg_category_lookup ON agg_by_category(dimension_name, province, eval_type)");
     }
     await mark("build_category", "done");
+    }
 
+    if (!skip("build_year_category")) {
     await mark("build_year_category", "running");
     {
+      await client.execute("DROP TABLE IF EXISTS agg_by_year_category");
       await client.execute(`
         CREATE TABLE agg_by_year_category (
           dimension_name TEXT NOT NULL, dimension_value, province TEXT NOT NULL,
@@ -238,11 +274,14 @@ export default async (req: Request) => {
       `);
     }
     await mark("build_year_category", "done");
-
-    for (const t of ["staging_year_metrics", "staging_province_metrics", "staging_cat_flat"]) {
-      await client.execute(`DROP TABLE IF EXISTS ${t}`);
     }
-    await mark("cleanup", "done");
+
+    if (!skip("cleanup")) {
+      for (const t of ["staging_year_metrics", "staging_province_metrics", "staging_cat_flat"]) {
+        await client.execute(`DROP TABLE IF EXISTS ${t}`);
+      }
+      await mark("cleanup", "done");
+    }
     await mark("ALL", "done");
   } catch (err) {
     try {
