@@ -58,30 +58,6 @@
   <button class="reset-btn" id="resetFilters" type="button">Reset filters</button>
 </div>
 
-<div class="emissions-factors-panel" id="emissionsFactorsPanel">
-  <button type="button" class="ef-toggle" id="efToggle" aria-expanded="false" aria-controls="efBody">
-    <span>Emissions factors</span>
-    <span class="ef-toggle-hint" id="efToggleHint">Default factors (province-specific electricity)</span>
-  </button>
-  <div class="ef-body" id="efBody" hidden>
-    <p class="ef-note">Every GHG-based figure on this dashboard (GHGs, GHG intensity) is built from each home's
-      per-fuel energy use multiplied by an emissions factor, per fuel. Natural gas, propane and heating oil
-      default to the BC Building Code's values (the same everywhere, since combustion emissions don't depend on
-      location). Electricity has no single default: it uses each home's own province's grid carbon intensity
-      (that province's own building code where one publishes a value, otherwise Environment and Climate Change
-      Canada's published figure) - entering a value below applies that one flat number to every home instead,
-      regardless of province. Override any of them to see those figures recalculated under a different emissions
-      scenario - everything else about the underlying energy-use data stays the same.</p>
-    <div class="ef-grid">
-      <label>Electricity <span class="ef-unit">kg CO2e / GJ</span><input type="number" id="efElec" step="0.001" placeholder="varies by province"></label>
-      <label>Natural gas <span class="ef-unit">kg CO2e / GJ</span><input type="number" id="efGas" step="0.01" placeholder="50"></label>
-      <label>Propane <span class="ef-unit">kg CO2e / GJ</span><input type="number" id="efPropane" step="0.01" placeholder="59.87"></label>
-      <label>Heating oil <span class="ef-unit">kg CO2e / GJ</span><input type="number" id="efOil" step="0.01" placeholder="72.13"></label>
-    </div>
-    <button type="button" class="reset-btn" id="efReset">Reset to defaults</button>
-  </div>
-</div>
-
 <nav class="tabs" id="tabNav">
   <button class="tab-btn active" data-tab="overview">Overview</button>
   <button class="tab-btn" data-tab="airtightness">Airtightness</button>
@@ -142,6 +118,29 @@
 </section>
 
 <section id="tab-emissions" class="tab-panel" data-panel="emissions" hidden>
+  <div class="emissions-factors-panel" id="emissionsFactorsPanel">
+    <button type="button" class="ef-toggle" id="efToggle" aria-expanded="false" aria-controls="efBody">
+      <span>Emissions factors</span>
+      <span class="ef-toggle-hint" id="efToggleHint">Default factors (province-specific electricity)</span>
+    </button>
+    <div class="ef-body" id="efBody" hidden>
+      <p class="ef-note">Every GHG-based figure on this dashboard (GHGs, GHG intensity) is built from each home's
+        per-fuel energy use multiplied by an emissions factor, per fuel. Natural gas, propane and heating oil
+        default to the BC Building Code's values (the same everywhere, since combustion emissions don't depend on
+        location). Electricity has no single default: it uses each home's own province's grid carbon intensity
+        (that province's own building code where one publishes a value, otherwise Environment and Climate Change
+        Canada's published figure) - entering a value below applies that one flat number to every home instead,
+        regardless of province. Override any of them to see those figures recalculated under a different emissions
+        scenario - everything else about the underlying energy-use data stays the same.</p>
+      <div class="ef-grid">
+        <label>Electricity <span class="ef-unit">kg CO2e / GJ</span><input type="number" id="efElec" step="0.001" placeholder="varies by province"></label>
+        <label>Natural gas <span class="ef-unit">kg CO2e / GJ</span><input type="number" id="efGas" step="0.01" placeholder="50"></label>
+        <label>Propane <span class="ef-unit">kg CO2e / GJ</span><input type="number" id="efPropane" step="0.01" placeholder="59.87"></label>
+        <label>Heating oil <span class="ef-unit">kg CO2e / GJ</span><input type="number" id="efOil" step="0.01" placeholder="72.13"></label>
+      </div>
+      <button type="button" class="reset-btn" id="efReset">Reset to defaults</button>
+    </div>
+  </div>
   <div class="kpi-row">
     <div class="kpi-card"><span class="kpi-label">Avg. GHGs, current filters</span><span class="kpi-value" id="kpiGhg">—</span><span class="kpi-unit">kg CO2e/yr</span></div>
   </div>

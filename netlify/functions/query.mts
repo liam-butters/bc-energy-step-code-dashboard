@@ -3,13 +3,44 @@
 // only from the allowlists below, never from the request; every value comes
 // in as a bound parameter, never string-interpolated.
 //
-// Imports from '@libsql/client/web' (not the bare '@libsql/client' package)
-// because that's the pure-JS/fetch transport with no native binary - the
-// bare package's CJS `require()` path always resolves to the native Node
-// build regardless of platform, which fails to load on Netlify's Linux
-// functions runtime when installed from Windows (Cannot find module
-// '@libsql/linux-x64-gnu').
-import { createClient } from "@libsql/client/web";
+// Deployed, this must import '@libsql/client/web' (not the bare
+// '@libsql/client' package) because that's the pure-JS/fetch transport with
+// no native binary - the bare package's CJS `require()` path always resolves
+// to the native Node build regardless of platform, which fails to load on
+// Netlify's Linux functions runtime when installed from Windows (Cannot find
+// module '@libsql/linux-x64-gnu'). Local development (`netlify dev` against
+// TURSO_DATABASE_URL=file:./national.db - see README/.env.example) needs the
+// opposite: the fetch-only /web client can't open a local file at all, only
+// the native package can. Both live in the same npm package, so resolve
+// whichever one the URL actually needs at request time instead of importing
+// either statically.
+async function getCreateClient(url: string) {
+  return url.startsWith("file:")
+    ? (await import("@libsql/client")).createClient
+    : (await import("@libsql/client/web")).createClient;
+}
+
+// The native local-file binding (win32-x64-msvc) segfaults under real
+// concurrency - several chart requests landing on the same local
+// national.db file at once, as app.js's own tab renderers always do - and
+// opening/closing a fresh native connection per request made it worse, not
+// better. Turso's remote HTTP client has neither problem (the server
+// handles concurrency, and a client there is just a fetch wrapper with
+// nothing to crash), so only the local-dev path needs either of these:
+// one native connection, reused for the lifetime of the dev process
+// instead of one per request, with every query against it serialized so
+// the binding only ever sees one in flight at a time.
+let localClient: ReturnType<Awaited<ReturnType<typeof getCreateClient>>> | null = null;
+let localQueue: Promise<unknown> = Promise.resolve();
+function runLocalSerialized<T>(fn: () => Promise<T>): Promise<T> {
+  const result = localQueue.then(fn, fn);
+  localQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
 
 // The static frontend (netlify-public/) is also published, unchanged, to
 // GitHub Pages (liam-butters.github.io) so routine HTML/CSS/JS edits don't
@@ -567,7 +598,10 @@ export default async (req: Request) => {
     return json({ error: (err as Error).message }, { status: 400 });
   }
 
-  const client = createClient({ url, authToken });
+  const isLocalFile = url.startsWith("file:");
+  const runQuery = async (): Promise<Response> => {
+  const createClient = await getCreateClient(url);
+  const client = isLocalFile ? (localClient ??= createClient({ url, authToken })) : createClient({ url, authToken });
 
   try {
     if (mode === "aggregate") {
@@ -667,6 +701,9 @@ export default async (req: Request) => {
   } catch (err) {
     return json({ error: (err as Error).message }, { status: 500 });
   } finally {
-    client.close();
+    if (!isLocalFile) client.close();
   }
+  };
+
+  return isLocalFile ? runLocalSerialized(runQuery) : runQuery();
 };

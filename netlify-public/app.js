@@ -1,10 +1,15 @@
 (function () {
   'use strict';
 
-  // Absolute, not relative: this frontend is also published unchanged to
-  // GitHub Pages (a different origin than the Netlify site), so it always
-  // calls the one deployed function rather than a path on its own origin.
-  var API_BASE = 'https://nrcan-step-code-dashboard.netlify.app/.netlify/functions/query';
+  // This frontend is also published unchanged to GitHub Pages (a different
+  // origin than the Netlify site), so it normally needs an absolute URL to
+  // reach the one deployed function rather than a path on its own origin.
+  // Locally, under `netlify dev`, the function is served from this same
+  // origin (no deploy, no CORS, and - with .env pointed at the local
+  // national.db - no Turso traffic either), so stay relative there.
+  var API_BASE = /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)
+    ? '/.netlify/functions/query'
+    : 'https://nrcan-step-code-dashboard.netlify.app/.netlify/functions/query';
   var MIN_YEAR = 2016;
   var MAX_YEAR = 2026;
   var PARTIAL_YEAR_LABELS = { 2026: 'H1 2026' };

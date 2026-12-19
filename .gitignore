@@ -6,3 +6,8 @@ national.db-shm
 national.db-journal
 node_modules/
 .netlify/
+.env
+.env.*
+!.env.example
+.claude/
+deno.lock
