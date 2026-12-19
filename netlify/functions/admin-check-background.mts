@@ -19,6 +19,10 @@ export default async (req: Request) => {
   const client = createClient({ url, authToken });
   try {
     await client.execute("CREATE TABLE IF NOT EXISTS admin_check_log (ts TEXT, check_name TEXT, result TEXT)");
+    await client.execute({
+      sql: "INSERT INTO admin_check_log (ts, check_name, result) VALUES (datetime('now'), 'started', '1')",
+      args: [],
+    });
     const dupCheck = await client.execute(`
       SELECT COUNT(*) AS dup_groups, COALESCE(SUM(c), 0) AS dup_rows_total FROM (
         SELECT COUNT(*) c FROM national_homes
