@@ -532,6 +532,40 @@
     });
   }
 
+  var DHW_SECONDARY_COMBO_ORDER = ['Both electric', 'Both gas/propane', 'Gas/propane primary, electric secondary', 'Electric primary, gas/propane secondary'];
+  var DHW_SECONDARY_COMBO_DISPLAY = {
+    'Both electric': { label: 'Both electric' },
+    'Both gas/propane': { label: 'Both gas/propane' },
+    'Gas/propane primary, electric secondary': { label: 'Gas/propane primary \u2192 electric secondary' },
+    'Electric primary, gas/propane secondary': { label: 'Electric primary \u2192 gas/propane secondary' }
+  };
+  function renderDhw() {
+    var filters = currentFilters();
+    loadingState(document.getElementById('chartDhwFuel'));
+    fetchCategoryByYear('PDHWFUEL', filters).then(function (b) {
+      drawStackedBars100(document.getElementById('chartDhwFuel'), b, { label: 'DHW fuel by year' });
+    });
+    loadingState(document.getElementById('chartDhwTypeGroup'));
+    fetchCategoryByYear('dhw_type_group', filters).then(function (b) {
+      drawStackedBars100(document.getElementById('chartDhwTypeGroup'), b, { label: 'Water heater type by year', legendCols: 2 });
+    });
+    var box = document.getElementById('chartDhwSecondaryCombo'); loadingState(box);
+    apiGet(Object.assign({ mode: 'aggregate', group_by: 'dhw_secondary_combo', metric: 'HEATEDFLOORAREA' }, filters)).then(function (rows) {
+      rows = rows || [];
+      var byKey = {}; rows.forEach(function (r) { if (r.group_value != null) byKey[r.group_value] = r.n; });
+      var total = DHW_SECONDARY_COMBO_ORDER.reduce(function (a, k) { return a + (byKey[k] || 0); }, 0);
+      var homeCount = rows.reduce(function (a, r) { return a + r.n; }, 0); // includes the (excluded) null bucket
+      var barRows = DHW_SECONDARY_COMBO_ORDER.filter(function (k) { return byKey[k]; }).map(function (k) {
+        return { label: DHW_SECONDARY_COMBO_DISPLAY[k].label, avg: byKey[k], n: byKey[k] };
+      });
+      drawHBars(box, barRows, { valueFmt: fmt0, label: 'Secondary water heater fuel mix' });
+      document.getElementById('dhwSecondaryNote').textContent = homeCount
+        ? fmt1(100 * total / homeCount) + '% of homes (' + fmt0(total) + ' of ' + fmt0(homeCount) + ') have a secondary water heater with a known fuel. ' +
+          '\u201cPrimary \u2192 secondary\u201d means the first fuel named is the main water heater and the second is the backup/second unit.'
+        : 'No homes with a secondary water heater in the current selection.';
+    });
+  }
+
   function renderHeating() {
     var filters = currentFilters();
     loadingState(document.getElementById('chartHeatPumpByYear'));
@@ -590,7 +624,7 @@
 
   var TAB_RENDERERS = {
     overview: renderOverview, airtightness: renderAirtightness, meui: renderMeui, tedi: renderTedi,
-    emissions: renderEmissions, heating: renderHeating, comparisons: renderComparisons, map: renderMap
+    emissions: renderEmissions, heating: renderHeating, dhw: renderDhw, comparisons: renderComparisons, map: renderMap
   };
   var renderedTabs = {};
 
@@ -601,6 +635,32 @@
     if (renderedTabs[tab]) return;
     renderedTabs[tab] = true;
     (TAB_RENDERERS[tab] || function () {})();
+  }
+
+  // Per-home detail charts only mean something once a single province is in
+  // view - at "All of Canada" they stay locked and the dashboard shows just
+  // the high-level overview/comparison/map tabs, per Liam's request.
+  var DETAIL_TABS = ['airtightness', 'meui', 'tedi', 'emissions', 'heating', 'dhw'];
+  function applyScopeGate() {
+    var locked = !state.province;
+    var note = document.getElementById('scopeGateNote');
+    note.hidden = !locked;
+    if (locked) note.textContent = 'Showing all of Canada at a high level. Select a province or territory above for detailed Airtightness, MEUI, TEDI, Emissions, Heating & cooling and Water heating charts.';
+    var activeTab = null;
+    document.querySelectorAll('.tab-btn').forEach(function (btn) {
+      var tab = btn.getAttribute('data-tab');
+      var isDetail = DETAIL_TABS.indexOf(tab) !== -1;
+      btn.disabled = locked && isDetail;
+      btn.classList.toggle('locked', locked && isDetail);
+      if (btn.classList.contains('active')) activeTab = tab;
+    });
+    if (locked && DETAIL_TABS.indexOf(activeTab) !== -1) {
+      var overviewBtn = document.querySelector('.tab-btn[data-tab="overview"]');
+      document.querySelectorAll('.tab-btn').forEach(function (b) { b.classList.remove('active'); });
+      overviewBtn.classList.add('active');
+      document.querySelectorAll('.tab-panel').forEach(function (p) { p.hidden = (p.getAttribute('data-panel') !== 'overview'); });
+      renderActiveTab();
+    }
   }
 
   // ---- filter + tab wiring ----
@@ -616,6 +676,7 @@
   function onFiltersChanged() {
     clearCache();
     renderedTabs = {};
+    applyScopeGate();
     renderActiveTab();
     updateSubtitle();
   }
@@ -726,6 +787,7 @@
   function initTabs() {
     document.querySelectorAll('.tab-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {
+        if (btn.disabled) return;
         document.querySelectorAll('.tab-btn').forEach(function (b) { b.classList.remove('active'); });
         btn.classList.add('active');
         var tab = btn.getAttribute('data-tab');
@@ -740,6 +802,7 @@
     initEmissionsFactors();
     initTabs();
     refreshScopePills();
+    applyScopeGate();
     updateSubtitle();
     renderActiveTab();
   });

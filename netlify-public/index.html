@@ -89,9 +89,11 @@
   <button class="tab-btn" data-tab="tedi">TEDI</button>
   <button class="tab-btn" data-tab="emissions">Emissions</button>
   <button class="tab-btn" data-tab="heating">Heating &amp; cooling</button>
+  <button class="tab-btn" data-tab="dhw">Water heating</button>
   <button class="tab-btn" data-tab="comparisons">Comparisons</button>
   <button class="tab-btn" data-tab="map">Map</button>
 </nav>
+<p class="scope-gate-note" id="scopeGateNote" hidden></p>
 
 <section id="tab-overview" class="tab-panel" data-panel="overview">
   <div class="chart-row">
@@ -163,6 +165,16 @@
   <div class="chart-row">
     <div class="chart-card"><h3>Primary heating system, by year</h3><div class="chart-box" id="chartHeatingSystem"></div></div>
     <div class="chart-card"><h3>Primary heating fuel, by year</h3><div class="chart-box" id="chartHeatingFuel"></div></div>
+  </div>
+</section>
+
+<section id="tab-dhw" class="tab-panel" data-panel="dhw" hidden>
+  <div class="chart-row">
+    <div class="chart-card"><h3>Water heating fuel, by year</h3><div class="chart-box" id="chartDhwFuel"></div></div>
+    <div class="chart-card"><h3>Water heater type, by year</h3><div class="chart-box" id="chartDhwTypeGroup"></div><p class="chart-note">Primary water heater, grouped by fuel (electric vs. gas/propane) and design (storage tank vs. tankless/instantaneous).</p></div>
+  </div>
+  <div class="chart-row">
+    <div class="chart-card wide"><h3>Secondary water heater fuel mix</h3><div class="chart-box" id="chartDhwSecondaryCombo"></div><p class="chart-note" id="dhwSecondaryNote"></p></div>
   </div>
 </section>
 

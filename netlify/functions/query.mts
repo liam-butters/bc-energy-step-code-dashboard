@@ -60,8 +60,39 @@ const ALLOWED_GROUP_BY = new Set([
   "city", "climate_zone", "has_gas", "has_heat_pump", "has_cooling", "is_dual_fuel",
   "primary_heating_system", "primary_space_heating_fuel", "step_achieved",
   "tedi_size_bucket", "ach_step", "meui_step_achieved", "tedi_step_achieved",
-  "el_achieved",
+  "el_achieved", "PDHWFUEL", "dhw_type_group", "dhw_secondary_combo",
 ]);
+
+// Two group_by keys aren't real columns - they're derived from PDHWFUEL/
+// PDHWTYPE/SDHWFUEL via the exact same fuel/type categorization the BC-only
+// dashboard computes in Python (see dhw_type_group_label/
+// dhw_secondary_combo_label in extract_data.py) - kept identical here so the
+// two dashboards' water-heating charts agree. Any (groupBy in ALLOWED_GROUP_BY)
+// not listed here is a real column, quoted as-is.
+const DHW_TANK_TYPES_SQL =
+  "'conserver tank','conventional tank','conventional tank (pilot)','integrated heat pump'," +
+  "'induced draft fan','induced draft fan (pilot)','heater w/ induced draft fan'," +
+  "'condensing heater','condensing','direct vent (sealed)','direct vent (sealed, pilot)'";
+const DHW_TANKLESS_TYPES_SQL = "'instantaneous (condensing)','instantaneous','instantaneous (pilot)'";
+const DHW_GAS_FUELS_SQL = "'natural gas','propane'";
+const GROUP_BY_EXPR: Record<string, string> = {
+  dhw_type_group: `(CASE
+    WHEN LOWER("PDHWFUEL") = 'electricity' AND LOWER("PDHWTYPE") IN (${DHW_TANK_TYPES_SQL}) THEN 'Electric - Tank'
+    WHEN LOWER("PDHWFUEL") = 'electricity' AND LOWER("PDHWTYPE") IN (${DHW_TANKLESS_TYPES_SQL}) THEN 'Electric - Tankless'
+    WHEN LOWER("PDHWFUEL") IN (${DHW_GAS_FUELS_SQL}) AND LOWER("PDHWTYPE") IN (${DHW_TANK_TYPES_SQL}) THEN 'Gas/propane - Tank'
+    WHEN LOWER("PDHWFUEL") IN (${DHW_GAS_FUELS_SQL}) AND LOWER("PDHWTYPE") IN (${DHW_TANKLESS_TYPES_SQL}) THEN 'Gas/propane - Tankless'
+    ELSE NULL END)`,
+  dhw_secondary_combo: `(CASE
+    WHEN "SDHWFUEL" IS NULL OR LOWER("SDHWFUEL") IN ('not applicable', 'none', '') THEN NULL
+    WHEN LOWER("PDHWFUEL") = 'electricity' AND LOWER("SDHWFUEL") = 'electricity' THEN 'Both electric'
+    WHEN LOWER("PDHWFUEL") IN (${DHW_GAS_FUELS_SQL}) AND LOWER("SDHWFUEL") IN (${DHW_GAS_FUELS_SQL}) THEN 'Both gas/propane'
+    WHEN LOWER("PDHWFUEL") IN (${DHW_GAS_FUELS_SQL}) AND LOWER("SDHWFUEL") = 'electricity' THEN 'Gas/propane primary, electric secondary'
+    WHEN LOWER("PDHWFUEL") = 'electricity' AND LOWER("SDHWFUEL") IN (${DHW_GAS_FUELS_SQL}) THEN 'Electric primary, gas/propane secondary'
+    ELSE NULL END)`,
+};
+function groupBySql(groupBy: string): string {
+  return GROUP_BY_EXPR[groupBy] || `"${groupBy}"`;
+}
 
 // Numeric columns that may be averaged/aggregated.
 const ALLOWED_METRICS = new Set([
@@ -574,8 +605,8 @@ export default async (req: Request) => {
         return json({ error: `metric not allowed: ${metric}` }, { status: 400 });
       }
 
-      const selectGroup = groupBy ? `"${groupBy}" AS group_value,` : "";
-      const groupClause = groupBy ? `GROUP BY "${groupBy}"` : "";
+      const selectGroup = groupBy ? `${groupBySql(groupBy)} AS group_value,` : "";
+      const groupClause = groupBy ? `GROUP BY ${groupBySql(groupBy)}` : "";
       const sql = `
         SELECT ${selectGroup}
                COUNT(*) AS n,
