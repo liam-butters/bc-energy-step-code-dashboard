@@ -41,15 +41,9 @@ export default async (req: Request) => {
         "FROM national_homes",
       );
       result = r.rows[0];
-    } else if (check === "dup") {
-      const r = await client.execute(`
-        SELECT COUNT(*) AS dup_groups, COALESCE(SUM(c), 0) AS dup_rows_total FROM (
-          SELECT COUNT(*) c FROM national_homes
-          GROUP BY evaluations_id, eval_type
-          HAVING c > 1
-        )
-      `);
-      result = r.rows[0];
+    } else if (check === "duplog") {
+      const r = await client.execute("SELECT ts, check_name, result FROM admin_check_log ORDER BY rowid");
+      result = r.rows;
     } else {
       return new Response(JSON.stringify({ error: `unknown check: ${check}` }), { status: 400 });
     }
