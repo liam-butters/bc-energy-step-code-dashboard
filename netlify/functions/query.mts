@@ -583,7 +583,17 @@ export default async (req: Request) => {
       // covers, skip the direct query entirely - see tryFastAggregate above.
       const elig = classifyFilters(params);
       if (elig.eligible) {
-        const fast = await tryFastAggregate(client, groupBy, metric, params, elig);
+        // A schema mismatch between this code and whatever the summary
+        // tables actually look like right now (e.g. mid-rebuild, or a
+        // column added here but not yet rebuilt into Turso) must not turn
+        // into a 500 for what is otherwise a perfectly answerable request -
+        // fall through to the slow-but-always-correct direct query instead.
+        let fast = null;
+        try {
+          fast = await tryFastAggregate(client, groupBy, metric, params, elig);
+        } catch (err) {
+          console.warn("fast aggregate path failed, falling back to direct query:", (err as Error).message);
+        }
         if (fast) return json(fast);
       }
 
