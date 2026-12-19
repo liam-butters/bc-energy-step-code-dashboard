@@ -31,6 +31,13 @@ export default async (req: Request) => {
   try {
     await mark("build_category", "running");
     {
+      // One pass over staging_cat_flat (real province x real eval_type),
+      // then build the three rollup slices (ALL-province, ALL-eval_type,
+      // ALL-both) from that small result instead of re-scanning the staged
+      // data 4x via UNION ALL - that 4x rescan is what made this time out
+      // (staging_cat_flat is ~24M rows at full national scale). AVG is
+      // reconstructed as SUM(avg*n)/SUM(n), mathematically identical to a
+      // direct AVG, just computed in two stages.
       await client.execute("DROP TABLE IF EXISTS agg_by_category");
       await client.execute(`
         CREATE TABLE agg_by_category (
@@ -39,28 +46,35 @@ export default async (req: Request) => {
           avg_heatedfloorarea REAL, min_heatedfloorarea REAL, max_heatedfloorarea REAL
         )
       `);
-      const branches: string[] = [];
-      for (const provExpr of ["province", `'${ALL}'`]) {
-        for (const etExpr of ["eval_type", `'${ALL}'`]) {
-          branches.push(
-            `SELECT dimension_name, dimension_value, ${provExpr} AS province, ${etExpr} AS eval_type, ` +
-            `heatedfloorarea FROM staging_cat_flat`,
-          );
-        }
-      }
       await client.execute(`
         INSERT INTO agg_by_category
         SELECT dimension_name, dimension_value, province, eval_type, COUNT(*) AS n,
                AVG(heatedfloorarea), MIN(heatedfloorarea), MAX(heatedfloorarea)
-        FROM (${branches.join(" UNION ALL ")})
+        FROM staging_cat_flat
         GROUP BY dimension_name, dimension_value, province, eval_type
       `);
+      const rollups: [string, string, string][] = [
+        [`'${ALL}'`, "eval_type", "dimension_name, dimension_value, eval_type"],
+        ["province", `'${ALL}'`, "dimension_name, dimension_value, province"],
+        [`'${ALL}'`, `'${ALL}'`, "dimension_name, dimension_value"],
+      ];
+      for (const [provExpr, etExpr, groupBy] of rollups) {
+        await client.execute(`
+          INSERT INTO agg_by_category
+          SELECT dimension_name, dimension_value, ${provExpr}, ${etExpr}, SUM(n),
+                 SUM(avg_heatedfloorarea * n) / SUM(n), MIN(min_heatedfloorarea), MAX(max_heatedfloorarea)
+          FROM agg_by_category
+          WHERE province != '${ALL}' AND eval_type != '${ALL}'
+          GROUP BY ${groupBy}
+        `);
+      }
       await client.execute("CREATE INDEX idx_agg_category_lookup ON agg_by_category(dimension_name, province, eval_type)");
     }
     await mark("build_category", "done");
 
     await mark("build_year_category", "running");
     {
+      // Same one-pass-then-rollup fix as build_category above.
       await client.execute("DROP TABLE IF EXISTS agg_by_year_category");
       await client.execute(`
         CREATE TABLE agg_by_year_category (
@@ -69,22 +83,27 @@ export default async (req: Request) => {
         )
       `);
       for (const basis of YEAR_BASES) {
-        const branches: string[] = [];
-        for (const provExpr of ["province", `'${ALL}'`]) {
-          for (const etExpr of ["eval_type", `'${ALL}'`]) {
-            branches.push(
-              `SELECT dimension_name, dimension_value, ${provExpr} AS province, ${etExpr} AS eval_type, ` +
-              `${basis} AS group_value FROM staging_cat_flat`,
-            );
-          }
-        }
         await client.execute(`
           INSERT INTO agg_by_year_category
           SELECT dimension_name, dimension_value, province, eval_type, '${basis}' AS year_basis,
-                 group_value, COUNT(*) AS n
-          FROM (${branches.join(" UNION ALL ")})
+                 ${basis} AS group_value, COUNT(*) AS n
+          FROM staging_cat_flat
           GROUP BY dimension_name, dimension_value, province, eval_type, group_value
         `);
+        const rollups: [string, string, string][] = [
+          [`'${ALL}'`, "eval_type", "dimension_name, dimension_value, eval_type, group_value"],
+          ["province", `'${ALL}'`, "dimension_name, dimension_value, province, group_value"],
+          [`'${ALL}'`, `'${ALL}'`, "dimension_name, dimension_value, group_value"],
+        ];
+        for (const [provExpr, etExpr, groupBy] of rollups) {
+          await client.execute(`
+            INSERT INTO agg_by_year_category
+            SELECT dimension_name, dimension_value, ${provExpr}, ${etExpr}, '${basis}', group_value, SUM(n)
+            FROM agg_by_year_category
+            WHERE year_basis = '${basis}' AND province != '${ALL}' AND eval_type != '${ALL}'
+            GROUP BY ${groupBy}
+          `);
+        }
       }
       await client.execute(`
         CREATE INDEX idx_agg_year_category_lookup
