@@ -1,6 +1,10 @@
 nrcan.db
 national.db
 national_pilot.db
+national_full.db
+national_full.db-wal
+national_full.db-shm
+national_full.db-journal
 national.db-wal
 national.db-shm
 national.db-journal
