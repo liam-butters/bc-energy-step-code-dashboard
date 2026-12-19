@@ -1,7 +1,10 @@
 (function () {
   'use strict';
 
-  var API_BASE = '/.netlify/functions/query';
+  // Absolute, not relative: this frontend is also published unchanged to
+  // GitHub Pages (a different origin than the Netlify site), so it always
+  // calls the one deployed function rather than a path on its own origin.
+  var API_BASE = 'https://nrcan-step-code-dashboard.netlify.app/.netlify/functions/query';
   var MIN_YEAR = 2016;
   var MAX_YEAR = 2026;
   var PARTIAL_YEAR_LABELS = { 2026: 'H1 2026' };

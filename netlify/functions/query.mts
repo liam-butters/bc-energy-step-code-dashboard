@@ -11,6 +11,22 @@
 // '@libsql/linux-x64-gnu').
 import { createClient } from "@libsql/client/web";
 
+// The static frontend (netlify-public/) is also published, unchanged, to
+// GitHub Pages (liam-butters.github.io) so routine HTML/CSS/JS edits don't
+// need a Netlify deploy - only this function does. That means this function
+// is called cross-origin from GitHub Pages, so every response needs CORS
+// headers, and a preflight OPTIONS request needs its own response.
+const ALLOWED_ORIGIN = "https://liam-butters.github.io";
+const CORS_HEADERS: Record<string, string> = {
+  "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  Vary: "Origin",
+};
+
+function json(data: unknown, init?: { status?: number }) {
+  return Response.json(data, { status: init?.status, headers: CORS_HEADERS });
+}
+
 // query-string param -> { column, type }. Only these can be filtered on.
 // year/year_min/year_max are NOT here - they're handled specially in
 // buildWhere()/yearBasisColumn() below, since which raw column they filter
@@ -494,14 +510,17 @@ function classifyFilters(params: URLSearchParams): FastPathEligibility {
 }
 
 export default async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
   if (req.method !== "GET") {
-    return Response.json({ error: "GET only" }, { status: 405 });
+    return json({ error: "GET only" }, { status: 405 });
   }
 
   const url = Netlify.env.get("TURSO_DATABASE_URL");
   const authToken = Netlify.env.get("TURSO_AUTH_TOKEN");
   if (!url || !authToken) {
-    return Response.json(
+    return json(
       { error: "TURSO_DATABASE_URL / TURSO_AUTH_TOKEN not configured" },
       { status: 500 },
     );
@@ -514,7 +533,7 @@ export default async (req: Request) => {
   try {
     ({ where, args } = buildWhere(params));
   } catch (err) {
-    return Response.json({ error: (err as Error).message }, { status: 400 });
+    return json({ error: (err as Error).message }, { status: 400 });
   }
 
   const client = createClient({ url, authToken });
@@ -524,7 +543,7 @@ export default async (req: Request) => {
       const groupBy = params.get("group_by");
       const metric = params.get("metric") || "ghg_kg";
       if (groupBy && !ALLOWED_GROUP_BY.has(groupBy)) {
-        return Response.json({ error: `group_by not allowed: ${groupBy}` }, { status: 400 });
+        return json({ error: `group_by not allowed: ${groupBy}` }, { status: 400 });
       }
 
       // Unfiltered requests, requests filtered to a single province
@@ -534,7 +553,7 @@ export default async (req: Request) => {
       const elig = classifyFilters(params);
       if (elig.eligible) {
         const fast = await tryFastAggregate(client, groupBy, metric, params, elig);
-        if (fast) return Response.json(fast);
+        if (fast) return json(fast);
       }
 
       // "ghgs_custom" / "ghgi_custom" recompute GHGs (or GHGs/area) from the
@@ -552,7 +571,7 @@ export default async (req: Request) => {
       } else if (ALLOWED_METRICS.has(metric)) {
         metricExpr = `"${metric}"`;
       } else {
-        return Response.json({ error: `metric not allowed: ${metric}` }, { status: 400 });
+        return json({ error: `metric not allowed: ${metric}` }, { status: 400 });
       }
 
       const selectGroup = groupBy ? `"${groupBy}" AS group_value,` : "";
@@ -576,7 +595,7 @@ export default async (req: Request) => {
         sql,
         args: [...metricArgs, ...metricArgs, ...metricArgs, ...args],
       });
-      return Response.json(result.rows);
+      return json(result.rows);
     }
 
     const limit = Math.min(Number(params.get("limit")) || DEFAULT_ROWS, MAX_ROWS);
@@ -603,9 +622,9 @@ export default async (req: Request) => {
       sql,
       args: [...ghgsBuilt.args, ...ghgiBuilt.args, ...args, limit, offset],
     });
-    return Response.json(result.rows);
+    return json(result.rows);
   } catch (err) {
-    return Response.json({ error: (err as Error).message }, { status: 500 });
+    return json({ error: (err as Error).message }, { status: 500 });
   } finally {
     client.close();
   }
