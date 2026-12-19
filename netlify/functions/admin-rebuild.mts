@@ -265,6 +265,11 @@ export default async (req: Request) => {
         break;
       }
 
+      case "status": {
+        const r = await client.execute("SELECT ts, step, status, detail FROM admin_rebuild_log ORDER BY rowid");
+        return json({ log: r.rows });
+      }
+
       case "counts": {
         const out: Record<string, number> = {};
         for (const t of ["agg_by_year", "agg_by_province", "agg_by_category", "agg_by_year_category"]) {
