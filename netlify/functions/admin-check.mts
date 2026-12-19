@@ -7,8 +7,12 @@ import { createClient } from "@libsql/client/web";
 
 const GATE = "check-2026-12-nrcan-9f3a1c";
 
+function params(req: Request) {
+  return new URL(req.url).searchParams;
+}
+
 export default async (req: Request) => {
-  if (new URL(req.url).searchParams.get("gate") !== GATE) {
+  if (params(req).get("gate") !== GATE) {
     return new Response(JSON.stringify({ error: "nope" }), { status: 404 });
   }
   const url = Netlify.env.get("TURSO_DATABASE_URL");
@@ -31,20 +35,25 @@ export default async (req: Request) => {
       "FROM national_homes",
     );
 
-    const dupCheck = await client.execute(`
-      SELECT COUNT(*) AS dup_groups, COALESCE(SUM(c), 0) AS dup_rows_total FROM (
-        SELECT COUNT(*) c FROM national_homes
-        GROUP BY evaluations_id, eval_type
-        HAVING c > 1
-      )
-    `);
+    const dup = params(req).get("dup");
+    let duplicateCheck: unknown = "skipped (pass ?dup=1, separately - full scan, too slow for this check alone)";
+    if (dup === "1") {
+      const dupCheck = await client.execute(`
+        SELECT COUNT(*) AS dup_groups, COALESCE(SUM(c), 0) AS dup_rows_total FROM (
+          SELECT COUNT(*) c FROM national_homes
+          GROUP BY evaluations_id, eval_type
+          HAVING c > 1
+        )
+      `);
+      duplicateCheck = dupCheck.rows[0];
+    }
 
     return new Response(
       JSON.stringify({
         total: total.rows[0],
         sample: yearbuiltSample.rows,
         rawColumnNulls: yearbuiltNulls.rows[0],
-        duplicateCheck: dupCheck.rows[0],
+        duplicateCheck,
       }),
       { headers: { "content-type": "application/json" } },
     );
