@@ -17,6 +17,32 @@
 
   var SERIES_COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
 
+  // Steps 3-5's ACH50 airtightness targets (BC Energy Step Code, Part 9).
+  // Steps 1-2 have no line drawn (Step 1 has no airtightness target; the
+  // Step 2 figure couldn't be confirmed against the official BC Building
+  // Code table, so it was dropped rather than shown unverified). Shown here
+  // too (not just on the BC-only dashboard) since step_achieved/el_achieved
+  // are computed nationwide as a comparative "what if under the BC Energy
+  // Step Code" metric - see add_stepcode_columns.py.
+  var ACH_STEP_THRESHOLDS = [
+    { value: 2.5, label: 'Step 3' },
+    { value: 1.5, label: 'Step 4' },
+    { value: 1.0, label: 'Step 5' }
+  ];
+  // NLA/NLR step targets, sourced from the workbook's own "NLA Step
+  // Achieved" / "NLR Step Achieved" formulas (see method.html on the BC
+  // dashboard).
+  var NLA_STEP_THRESHOLDS = [
+    { value: 1.2, label: 'Step 3' },
+    { value: 0.72, label: 'Step 4' },
+    { value: 0.48, label: 'Step 5' }
+  ];
+  var NLR_STEP_THRESHOLDS = [
+    { value: 0.89, label: 'Step 3' },
+    { value: 0.53, label: 'Step 4' },
+    { value: 0.35, label: 'Step 5' }
+  ];
+
   var PROVINCES = [
     ['', 'All of Canada'], ['BC', 'British Columbia'], ['AB', 'Alberta'], ['SK', 'Saskatchewan'],
     ['MB', 'Manitoba'], ['ON', 'Ontario'], ['QC', 'Quebec'], ['NB', 'New Brunswick'],
@@ -35,7 +61,7 @@
   var DEFAULT_EF = { gas: 50, propane: 59.87, oil: 72.13 };
 
   var state = {
-    province: 'BC', evalType: '', buildingType: '', climateZone: '',
+    province: 'BC', evalType: '', buildingType: '', climateZone: '', murb: '', stepAchieved: '',
     // 'year_built' (YEARBUILT's year - when the home was constructed) is the
     // default basis for every "by year" chart/filter, incl. "Entries by
     // year" (which should count homes by construction vintage, not by when
@@ -87,6 +113,9 @@
     if (state.evalType) f.eval_type = state.evalType;
     if (state.buildingType) f.building_type = state.buildingType;
     if (state.climateZone) f.climate_zone = state.climateZone;
+    if (state.murb === 'murb') f.is_murb = 1;
+    else if (state.murb === 'non-murb') f.is_murb = 0;
+    if (state.stepAchieved !== '') f.step_achieved = state.stepAchieved;
     f.year_basis = state.yearBasis;
     f.year_min = state.yearFrom;
     f.year_max = state.yearTo;
@@ -268,9 +297,22 @@
     var svg = ensureSvg(el, width, height, opts.label);
     var rows = yearRows.filter(function (d) { return d[opts.key] != null; });
     if (!rows.length) { emptyState(svg, width, height); return; }
+    var thresholds = opts.thresholds || [];
+    // Reserve room on the right for the threshold labels, so they sit in
+    // their own strip clear of the bars instead of overlapping the last one.
+    if (thresholds.length) {
+      thresholds.forEach(function (t) {
+        t._text = t.label;
+        var probe = svg.append('text').style('font-size', '0.66rem').style('visibility', 'hidden').text(t._text);
+        t._width = probe.node().getComputedTextLength ? probe.node().getComputedTextLength() : t._text.length * 5.5;
+        probe.remove();
+      });
+      margin.right = Math.max(margin.right, d3.max(thresholds, function (t) { return t._width; }) + 10);
+    }
     var x = d3.scaleBand().domain(yearRows.map(function (d) { return String(d.year); })).range([margin.left, width - margin.right]).padding(0.25);
-    var max = d3.max(rows, function (d) { return d[opts.key]; }) || 1;
-    var min = Math.min(0, d3.min(rows, function (d) { return d[opts.key]; }));
+    var valCandidates = rows.map(function (d) { return d[opts.key]; }).concat(thresholds.map(function (t) { return t.value; }));
+    var max = d3.max(valCandidates) || 1;
+    var min = Math.min(0, d3.min(valCandidates));
     var y = d3.scaleLinear().domain([min, max * 1.18]).nice().range([height - margin.bottom, margin.top]);
     var zeroY = y(0);
     var g = svg.append('g');
@@ -293,6 +335,27 @@
       line += opts.key === 'n' ? ' homes' : (' avg · ' + fmt0(d.n) + ' homes');
       showTooltip(el, line, event.clientX, event.clientY);
     }).on('mouseleave', hideTooltip);
+
+    if (thresholds.length) {
+      var tg = g.append('g').attr('class', 'thresholds');
+      // Lines sit at their true value; labels, in the reserved right-hand
+      // strip, are nudged apart vertically if two are closer than a line of
+      // text would allow, so they never overlap each other.
+      var sorted = thresholds.slice().sort(function (a, b) { return b.value - a.value; });
+      var minGap = 11;
+      var lastLabelY = -Infinity;
+      sorted.forEach(function (t) {
+        var ty = y(t.value);
+        tg.append('line').attr('x1', margin.left).attr('x2', width - margin.right)
+          .attr('y1', ty).attr('y2', ty)
+          .style('stroke', 'var(--ink-secondary)').style('stroke-dasharray', '3,3').style('stroke-width', 1);
+        var labelY = Math.max(ty, lastLabelY + minGap);
+        lastLabelY = labelY;
+        tg.append('text').attr('x', width).attr('y', labelY - 3)
+          .attr('text-anchor', 'end').style('font-size', '0.66rem').style('fill', 'var(--ink-secondary)')
+          .text(t._text);
+      });
+    }
   }
 
   function drawStackedBars100(el, breakdown, opts) {
@@ -463,6 +526,14 @@
     fetchAvgByYear('HEATEDFLOORAREA', filters).then(function (rows) {
       drawAvgByYearBars(box3, rows, { key: 'avg', valueFmt: fmt0, unit: 'm²', label: 'Avg floor area by year' });
     });
+    var box4 = document.getElementById('chartDesignHeatLossAvg'); loadingState(box4);
+    fetchAvgByYear('EGHDESHTLOSS', filters).then(function (rows) {
+      drawAvgByYearBars(box4, rows, { key: 'avg', valueFmt: fmt0, unit: 'W', label: 'Avg design heat loss by year' });
+    });
+    var box5 = document.getElementById('chartDesignCoolLoadAvg'); loadingState(box5);
+    fetchAvgByYear('ERSDesCoolLoss', filters).then(function (rows) {
+      drawAvgByYearBars(box5, rows, { key: 'avg', valueFmt: fmt0, unit: 'W', label: 'Avg design heat gain by year' });
+    });
   }
 
   function renderAirtightness() {
@@ -470,16 +541,16 @@
     fetchAvgByYear('rounded_ach', filters).then(function (rows) {
       var last = rows[rows.length - 1];
       document.getElementById('kpiAch').textContent = last ? fmt1(last.avg) : '—';
-      drawAvgByYearBars(document.getElementById('chartAchAvg'), rows, { key: 'avg', valueFmt: fmt1, unit: 'ACH50', label: 'Avg ACH50 by year' });
+      drawAvgByYearBars(document.getElementById('chartAchAvg'), rows, { key: 'avg', valueFmt: fmt1, unit: 'ACH50', label: 'Avg ACH50 by year', thresholds: ACH_STEP_THRESHOLDS });
     });
     loadingState(document.getElementById('chartAchStep'));
     fetchCategoryByYear('ach_step', filters, { catOrder: ['0', '1', '2', '3', '4', '5'] }).then(function (b) {
       drawStackedBars100(document.getElementById('chartAchStep'), b, { labelFn: function (k) { return labelFor('ach_step', k); }, label: 'Airtightness step by year' });
     });
     loadingState(document.getElementById('chartNlaAvg'));
-    fetchAvgByYear('NLA', filters).then(function (rows) { drawAvgByYearBars(document.getElementById('chartNlaAvg'), rows, { key: 'avg', valueFmt: fmt1, label: 'Avg NLA by year' }); });
+    fetchAvgByYear('NLA', filters).then(function (rows) { drawAvgByYearBars(document.getElementById('chartNlaAvg'), rows, { key: 'avg', valueFmt: fmt1, label: 'Avg NLA by year', thresholds: NLA_STEP_THRESHOLDS }); });
     loadingState(document.getElementById('chartNlrAvg'));
-    fetchAvgByYear('calculated_nlr', filters).then(function (rows) { drawAvgByYearBars(document.getElementById('chartNlrAvg'), rows, { key: 'avg', valueFmt: fmt1, label: 'Avg NLR by year' }); });
+    fetchAvgByYear('calculated_nlr', filters).then(function (rows) { drawAvgByYearBars(document.getElementById('chartNlrAvg'), rows, { key: 'avg', valueFmt: fmt1, label: 'Avg NLR by year', thresholds: NLR_STEP_THRESHOLDS }); });
   }
 
   function renderMeui() {
@@ -711,6 +782,9 @@
     populateSelect(document.getElementById('climateZoneFilter'), climateZones, '');
     document.getElementById('climateZoneFilter').addEventListener('change', function (e) { state.climateZone = e.target.value; onFiltersChanged(); });
 
+    document.getElementById('stepAchievedFilter').addEventListener('change', function (e) { state.stepAchieved = e.target.value; onFiltersChanged(); });
+    document.getElementById('murbFilter').addEventListener('change', function (e) { state.murb = e.target.value; onFiltersChanged(); });
+
     var years = []; for (var y = MIN_YEAR; y <= MAX_YEAR; y++) years.push([String(y), yearLabel(y)]);
     populateSelect(document.getElementById('yearFromFilter'), years, String(state.yearFrom));
     populateSelect(document.getElementById('yearToFilter'), years, String(state.yearTo));
@@ -719,13 +793,15 @@
 
     document.getElementById('resetFilters').addEventListener('click', function () {
       state = Object.assign({}, state, {
-        province: 'BC', evalType: '', buildingType: '', climateZone: '',
+        province: 'BC', evalType: '', buildingType: '', climateZone: '', murb: '', stepAchieved: '',
         yearBasis: 'year_built', yearFrom: MIN_YEAR, yearTo: MAX_YEAR,
       });
       document.getElementById('provinceFilter').value = 'BC';
       document.getElementById('evalTypeFilter').value = '';
       document.getElementById('buildingTypeFilter').value = '';
       document.getElementById('climateZoneFilter').value = '';
+      document.getElementById('stepAchievedFilter').value = '';
+      document.getElementById('murbFilter').value = '';
       document.getElementById('yearBasisFilter').value = 'year_built';
       document.getElementById('yearFromFilter').value = String(MIN_YEAR);
       document.getElementById('yearToFilter').value = String(MAX_YEAR);

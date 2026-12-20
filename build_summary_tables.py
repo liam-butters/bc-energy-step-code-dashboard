@@ -56,6 +56,8 @@ YEAR_METRICS = [
     ('calculated_tedi_pct_imp', 'calculated_tedi_pct_imp'),
     ('ghg_kg', 'ghg_kg'),
     ('calculated_ghgi', 'calculated_ghgi'),
+    ('EGHDESHTLOSS', 'design_heat_loss'),
+    ('ERSDesCoolLoss', 'design_cool_load'),
 ]
 
 # Must match PROVINCE_METRIC_COLS in query.mts.

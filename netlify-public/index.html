@@ -43,6 +43,24 @@
   <label>Climate zone
     <select id="climateZoneFilter" aria-label="Climate zone"></select>
   </label>
+  <label>Overall step achieved
+    <select id="stepAchievedFilter" aria-label="Overall step achieved filter">
+      <option value="">All steps</option>
+      <option value="0">Fail</option>
+      <option value="1">Step 1</option>
+      <option value="2">Step 2</option>
+      <option value="3">Step 3</option>
+      <option value="4">Step 4</option>
+      <option value="5">Step 5</option>
+    </select>
+  </label>
+  <label>MURB
+    <select id="murbFilter" aria-label="MURB filter">
+      <option value="">All homes</option>
+      <option value="murb">MURBs only</option>
+      <option value="non-murb">Non-MURBs only</option>
+    </select>
+  </label>
   <label>Year basis
     <select id="yearBasisFilter" aria-label="Year basis for all 'by year' charts">
       <option value="year_built">Year built</option>
@@ -80,6 +98,10 @@
   </div>
   <div class="chart-row">
     <div class="chart-card wide"><h3>Avg. heated floor area, by year (m²)</h3><div class="chart-box" id="chartFloorAreaAvg"></div></div>
+  </div>
+  <div class="chart-row">
+    <div class="chart-card"><h3>Avg. design heat loss, by year</h3><div class="chart-box" id="chartDesignHeatLossAvg"></div></div>
+    <div class="chart-card"><h3>Avg. design heat gain, by year</h3><div class="chart-box" id="chartDesignCoolLoadAvg"></div></div>
   </div>
 </section>
 

@@ -75,6 +75,7 @@ const ALLOWED_FILTERS: Record<string, { column: string; type: "string" | "number
   primary_heating_system: { column: "primary_heating_system", type: "string" },
   primary_space_heating_fuel: { column: "primary_space_heating_fuel", type: "string" },
   step_achieved: { column: "step_achieved", type: "number" },
+  is_murb: { column: "is_murb", type: "number" },
   ach_step: { column: "ach_step", type: "number" },
   meui_step_achieved: { column: "meui_step_achieved", type: "number" },
   tedi_step_achieved: { column: "tedi_step_achieved", type: "number" },
@@ -130,6 +131,7 @@ const ALLOWED_METRICS = new Set([
   "ghg_kg", "ghgs_stepcode", "ghgs_nrcan", "calculated_ghgi", "calculated_meui", "MEUI", "calculated_tedi", "TEDI",
   "rounded_ach", "calculated_nlr", "NLA", "calculated_meui_pct_improvement",
   "calculated_tedi_pct_imp", "step_achieved", "HEATEDFLOORAREA", "FLOORAREA",
+  "EGHDESHTLOSS", "ERSDesCoolLoss",
 ]);
 
 // Fixed BC Building Code emissions factors (kg CO2e per GJ) for the three
@@ -225,6 +227,8 @@ const YEAR_METRIC_COLS: Record<string, string> = {
   calculated_tedi_pct_imp: "calculated_tedi_pct_imp",
   ghg_kg: "ghg_kg",
   calculated_ghgi: "calculated_ghgi",
+  EGHDESHTLOSS: "design_heat_loss",
+  ERSDesCoolLoss: "design_cool_load",
 };
 const PROVINCE_METRIC_COLS: Record<string, string> = {
   ghg_kg: "ghg_kg",

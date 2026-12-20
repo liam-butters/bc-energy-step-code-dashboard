@@ -133,7 +133,14 @@ def load_dictionary_types(dict_path):
     wb = openpyxl.load_workbook(dict_path, read_only=True, data_only=True)
     ws = wb[wb.sheetnames[0]]
     rows = list(ws.iter_rows(values_only=True))[4:]
-    return {str(r[0]).strip(): r[1] for r in rows if r and r[0]}
+    # Column layout (header row, index 1): Column Name, Description, Data
+    # Type, Used in BC dashboard today?, Keep? - r[2] is the Data Type
+    # ("decimal(19,10)", "Integer", ...), not r[1] (the free-text
+    # Description), which previously made every numeric-looking column
+    # resolve to TEXT (sql_type_for never saw a recognizable type prefix),
+    # breaking every downstream _num()-based derived column in
+    # add_stepcode_columns.py.
+    return {str(r[0]).strip(): r[2] for r in rows if r and r[0]}
 
 
 def heat_pump_label(rowvals):
