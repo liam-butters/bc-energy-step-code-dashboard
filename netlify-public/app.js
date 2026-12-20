@@ -74,6 +74,11 @@
     // the home) in this role entirely.
     yearBasis: 'year_built',
     yearFrom: MIN_YEAR, yearTo: MAX_YEAR,
+    // stat/collapseYears only affect the "by year" AVG and category-breakdown
+    // charts (fetchAvgByYear/fetchCategoryByYear/fetchProvinceComparison) -
+    // the discovery-style counts used elsewhere (e.g. drawStackedBars100's
+    // % breakdowns) are unaffected by stat, since there's no "median count".
+    stat: 'mean', collapseYears: false,
     ef: { elec: null, gas: null, propane: null, oil: null } // null = use the default for that fuel
   };
 
@@ -144,10 +149,21 @@
   }
   function clearCache() { cache = {}; }
 
+  // With "Collapse years" on, the by-year group_by is dropped entirely -
+  // the backend then returns one ungrouped row (COUNT/AVG over every row
+  // matching the still-active province/year-range/etc. filters) instead of
+  // one row per year - wrapped here as a single pseudo-year ('all') so the
+  // existing bar-chart drawing code doesn't need a separate code path.
   function fetchAvgByYear(metric, filters) {
-    var params = Object.assign({ mode: 'aggregate', group_by: state.yearBasis, metric: metric }, filters);
+    var params = Object.assign({ mode: 'aggregate', metric: metric }, filters);
+    if (!state.collapseYears) params.group_by = state.yearBasis;
+    if (state.stat === 'median') params.stat = 'median';
     return apiGet(params).then(function (rows) {
-      if (!rows) return [];
+      if (!rows || !rows.length) return [];
+      if (state.collapseYears) {
+        var r = rows[0];
+        return (r.n == null) ? [] : [{ year: 'all', avg: r.avg_value, n: r.n }];
+      }
       return rows.map(function (r) { return { year: r.group_value, avg: r.avg_value, n: r.n }; })
         .filter(function (r) { return r.year != null; })
         .sort(function (a, b) { return a.year - b.year; });
@@ -170,6 +186,17 @@
       if (opts.catOrder) {
         cats = opts.catOrder.filter(function (c) { return cats.indexOf(c) !== -1; })
           .concat(cats.filter(function (c) { return opts.catOrder.indexOf(c) === -1; }));
+      }
+      // The discovery call above already pools every matching home across
+      // the whole active year range (no group_by beyond the category
+      // itself), so with "Collapse years" on it IS the collapsed result -
+      // no need for the per-category by-year calls below at all.
+      if (state.collapseYears) {
+        var byCat = {};
+        catRows.forEach(function (r) { if (r.group_value != null) byCat[r.group_value] = r.n; });
+        var total = cats.reduce(function (a, c) { return a + (byCat[c] || 0); }, 0);
+        var segs = cats.map(function (c) { return { category: c, count: byCat[c] || 0, pct: total ? 100 * (byCat[c] || 0) / total : 0 }; });
+        return { years: ['all'], catKeys: cats, rows: [{ year: 'all', total: total, segs: segs }] };
       }
       var calls = cats.map(function (c) {
         var p = {}; p[categoryCol] = c;
@@ -199,7 +226,9 @@
 
   function fetchProvinceComparison(metric) {
     var filters = applyCustomFactors(currentFilters({ ignoreProvince: true }), metric);
-    return apiGet(Object.assign({ mode: 'aggregate', group_by: 'PROVINCE', metric: metric }, filters)).then(function (rows) {
+    var params = Object.assign({ mode: 'aggregate', group_by: 'PROVINCE', metric: metric }, filters);
+    if (state.stat === 'median') params.stat = 'median';
+    return apiGet(params).then(function (rows) {
       if (!rows) return [];
       return rows.filter(function (r) { return r.group_value; })
         .map(function (r) { return { province: r.group_value, label: PROVINCE_NAME[r.group_value] || r.group_value, avg: r.avg_value, n: r.n }; })
@@ -319,8 +348,9 @@
     g.append('g').selectAll('line').data(y.ticks(4)).join('line')
       .attr('x1', margin.left).attr('x2', width - margin.right)
       .attr('y1', function (d) { return y(d); }).attr('y2', function (d) { return y(d); }).style('stroke', 'var(--grid-line)');
+    function xLabel(d) { return state.collapseYears ? 'All years' : yearLabel(Number(d)); }
     g.append('g').attr('transform', 'translate(0,' + (height - margin.bottom) + ')')
-      .call(d3.axisBottom(x).tickSize(0).tickFormat(function (d) { return yearLabel(Number(d)); }))
+      .call(d3.axisBottom(x).tickSize(0).tickFormat(xLabel))
       .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('text').style('fill', 'var(--ink-secondary)').style('font-size', '0.68rem'); });
     g.append('g').attr('transform', 'translate(' + margin.left + ',0)')
       .call(d3.axisLeft(y).ticks(4).tickFormat(opts.valueFmt))
@@ -331,8 +361,8 @@
       .attr('height', function (d) { return Math.max(1, Math.abs(y(d[opts.key]) - zeroY)); })
       .attr('rx', 3).style('fill', 'var(--series-1)');
     bars.on('mousemove', function (event, d) {
-      var line = '<b>' + yearLabel(d.year) + '</b><br>' + opts.valueFmt(d[opts.key]) + (opts.unit ? ' ' + opts.unit : '');
-      line += opts.key === 'n' ? ' homes' : (' avg · ' + fmt0(d.n) + ' homes');
+      var line = '<b>' + (state.collapseYears ? 'All years' : yearLabel(d.year)) + '</b><br>' + opts.valueFmt(d[opts.key]) + (opts.unit ? ' ' + opts.unit : '');
+      line += opts.key === 'n' ? ' homes' : (' ' + (state.stat === 'median' ? 'median' : 'avg') + ' · ' + fmt0(d.n) + ' homes');
       showTooltip(el, line, event.clientX, event.clientY);
     }).on('mouseleave', hideTooltip);
 
@@ -374,7 +404,7 @@
       .attr('x1', margin.left).attr('x2', width - margin.right)
       .attr('y1', function (d) { return y(d); }).attr('y2', function (d) { return y(d); }).style('stroke', 'var(--grid-line)');
     g.append('g').attr('transform', 'translate(0,' + (height - margin.bottom) + ')')
-      .call(d3.axisBottom(x).tickSize(0).tickFormat(function (d) { return yearLabel(Number(d)); }))
+      .call(d3.axisBottom(x).tickSize(0).tickFormat(function (d) { return state.collapseYears ? 'All years' : yearLabel(Number(d)); }))
       .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('text').style('fill', 'var(--ink-secondary)').style('font-size', '0.68rem'); });
     g.append('g').attr('transform', 'translate(' + margin.left + ',0)')
       .call(d3.axisLeft(y).tickValues([0, 50, 100]).tickFormat(function (d) { return d + '%'; }))
@@ -393,7 +423,8 @@
           .attr('y', y(y1)).attr('height', Math.max(0, y(y0) - y(y1)) - 1)
           .style('fill', color(seg.category));
         rect.on('mousemove', function (event) {
-          showTooltip(el, '<b>' + (opts.labelFn ? opts.labelFn(seg.category) : seg.category) + ', ' + yearLabel(yearData.year) + '</b><br>' + seg.pct.toFixed(1) + '% (' + fmt0(seg.count) + ' homes)', event.clientX, event.clientY);
+          var yl = state.collapseYears ? 'All years' : yearLabel(yearData.year);
+          showTooltip(el, '<b>' + (opts.labelFn ? opts.labelFn(seg.category) : seg.category) + ', ' + yl + '</b><br>' + seg.pct.toFixed(1) + '% (' + fmt0(seg.count) + ' homes)', event.clientX, event.clientY);
         }).on('mouseleave', hideTooltip);
       });
     });
@@ -749,10 +780,31 @@
     });
   }
 
+  // Every chart-card heading's original text, cached once up front, so "by
+  // year" can be stripped (Collapse years on) and the "Avg."/"Median" prefix
+  // swapped (Statistic filter) without losing information on repeated
+  // toggles - mirrors the BC-only dashboard's own convention, applied here
+  // to every heading rather than a hand-picked id list, since the two
+  // substitutions are no-ops on any heading that doesn't match.
+  document.querySelectorAll('.chart-card h3').forEach(function (h3) {
+    h3.setAttribute('data-full-title', h3.textContent);
+  });
+  function updateChartTitles() {
+    var statPrefix = state.stat === 'median' ? 'Median' : 'Avg.';
+    document.querySelectorAll('.chart-card h3[data-full-title]').forEach(function (h3) {
+      var text = h3.getAttribute('data-full-title');
+      if (state.collapseYears) text = text.replace(/,?\s*by year\b/i, '');
+      text = text.replace(/^Avg\.(?=\s)/, statPrefix);
+      h3.textContent = text;
+    });
+    document.getElementById('statHint').hidden = state.stat !== 'median';
+  }
+
   function onFiltersChanged() {
     clearCache();
     renderedTabs = {};
     applyScopeGate();
+    updateChartTitles();
     renderActiveTab();
     updateSubtitle();
   }
@@ -791,10 +843,16 @@
     document.getElementById('yearFromFilter').addEventListener('change', function (e) { state.yearFrom = Number(e.target.value); onFiltersChanged(); });
     document.getElementById('yearToFilter').addEventListener('change', function (e) { state.yearTo = Number(e.target.value); onFiltersChanged(); });
 
+    document.getElementById('statFilter').value = state.stat;
+    document.getElementById('statFilter').addEventListener('change', function (e) { state.stat = e.target.value; onFiltersChanged(); });
+    document.getElementById('collapseYearsFilter').checked = state.collapseYears;
+    document.getElementById('collapseYearsFilter').addEventListener('change', function (e) { state.collapseYears = e.target.checked; onFiltersChanged(); });
+
     document.getElementById('resetFilters').addEventListener('click', function () {
       state = Object.assign({}, state, {
         province: 'BC', evalType: '', buildingType: '', climateZone: '', murb: '', stepAchieved: '',
         yearBasis: 'year_built', yearFrom: MIN_YEAR, yearTo: MAX_YEAR,
+        stat: 'mean', collapseYears: false,
       });
       document.getElementById('provinceFilter').value = 'BC';
       document.getElementById('evalTypeFilter').value = '';
@@ -805,6 +863,8 @@
       document.getElementById('yearBasisFilter').value = 'year_built';
       document.getElementById('yearFromFilter').value = String(MIN_YEAR);
       document.getElementById('yearToFilter').value = String(MAX_YEAR);
+      document.getElementById('statFilter').value = 'mean';
+      document.getElementById('collapseYearsFilter').checked = false;
       onFiltersChanged(); refreshScopePills();
     });
 

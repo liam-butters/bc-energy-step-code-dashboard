@@ -611,6 +611,13 @@ export default async (req: Request) => {
     if (mode === "aggregate") {
       const groupBy = params.get("group_by");
       const metric = params.get("metric") || "ghg_kg";
+      // "Statistic: median" (app.js's stat filter) has no precomputed home -
+      // agg_by_year/agg_by_province/agg_by_category only store avg/min/max,
+      // not a percentile, so a median request always takes the slow,
+      // direct-query path below (see the stat === "median" branch), never
+      // the summary-table fast path, regardless of how narrow its filters
+      // otherwise are.
+      const stat = params.get("stat") === "median" ? "median" : "mean";
       if (groupBy && !ALLOWED_GROUP_BY.has(groupBy)) {
         return json({ error: `group_by not allowed: ${groupBy}` }, { status: 400 });
       }
@@ -620,7 +627,7 @@ export default async (req: Request) => {
       // full 2016-2025 span, for a combination one of the summary tables
       // covers, skip the direct query entirely - see tryFastAggregate above.
       const elig = classifyFilters(params);
-      if (elig.eligible) {
+      if (stat === "mean" && elig.eligible) {
         // A schema mismatch between this code and whatever the summary
         // tables actually look like right now (e.g. mid-rebuild, or a
         // column added here but not yet rebuilt into Turso) must not turn
@@ -654,6 +661,54 @@ export default async (req: Request) => {
       }
 
       const selectGroup = groupBy ? `${groupBySql(groupBy)} AS group_value,` : "";
+
+      if (stat === "median") {
+        // No covering index makes an exact per-group median computable from
+        // sums the way AVG is, so this always reads every matching row's
+        // metric value - the same "slow but correct" cost tryFastAggregate's
+        // own comment describes for an uncovered AVG, just with a sort
+        // added on top. min_value/max_value are deliberately NULL here
+        // (unused by app.js for this call shape; MIN/MAX of only the middle
+        // rank(s) would be meaningless) so the response shape still matches
+        // the mean path's (group_value, n, avg_value, min_value, max_value)
+        // exactly - app.js's chart code reads avg_value either way and never
+        // has to know which statistic actually produced it.
+        const partitionClause = groupBy ? "PARTITION BY group_value " : "";
+        const nullGuard = `(${metricExpr}) IS NOT NULL`;
+        const combinedWhere = where ? `${where} AND ${nullGuard}` : `WHERE ${nullGuard}`;
+        const sql = `
+          WITH base AS (
+            SELECT ${selectGroup} (${metricExpr}) AS val
+            FROM national_homes
+            ${combinedWhere}
+          ),
+          ranked AS (
+            SELECT ${groupBy ? "group_value," : ""} val,
+                   ROW_NUMBER() OVER (${partitionClause}ORDER BY val) AS rn,
+                   COUNT(*) OVER (${partitionClause}) AS cnt
+            FROM base
+          )
+          SELECT ${groupBy ? "group_value," : ""}
+                 MAX(cnt) AS n,
+                 AVG(val) AS avg_value,
+                 NULL AS min_value,
+                 NULL AS max_value
+          FROM ranked
+          WHERE rn IN ((cnt + 1) / 2, (cnt + 2) / 2)
+          ${groupBy ? "GROUP BY group_value" : ""}
+          ORDER BY ${groupBy ? "group_value" : "n"}
+          LIMIT 1000
+        `;
+        // metricExpr's "?"s appear twice in the SQL text above (once in
+        // base's SELECT, once in the null guard tacked onto WHERE, in that
+        // order) - args must line up the same way.
+        const result = await client.execute({
+          sql,
+          args: [...metricArgs, ...args, ...metricArgs],
+        });
+        return json(result.rows);
+      }
+
       const groupClause = groupBy ? `GROUP BY ${groupBySql(groupBy)}` : "";
       const sql = `
         SELECT ${selectGroup}

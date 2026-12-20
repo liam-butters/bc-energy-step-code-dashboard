@@ -73,8 +73,19 @@
   <label>to
     <select id="yearToFilter" aria-label="Year to"></select>
   </label>
+  <label>Statistic
+    <select id="statFilter" aria-label="Statistic">
+      <option value="mean">Mean</option>
+      <option value="median">Median</option>
+    </select>
+  </label>
+  <label class="checkbox-label">
+    <input type="checkbox" id="collapseYearsFilter" aria-label="Collapse years, show total">
+    Collapse years (show total)
+  </label>
   <button class="reset-btn" id="resetFilters" type="button">Reset filters</button>
 </div>
+<p class="stat-hint" id="statHint" hidden>Median can take a few seconds longer to load than Mean.</p>
 
 <nav class="tabs" id="tabNav">
   <button class="tab-btn active" data-tab="overview">Overview</button>
