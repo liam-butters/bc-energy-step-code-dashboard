@@ -134,6 +134,9 @@ const ALLOWED_FILTERS: Record<string, { column: string; type: "string" | "number
   building_type: { column: "BUILDINGTYPE", type: "string" },
   house_type: { column: "house_type", type: "string" },
   city: { column: "city", type: "string" },
+  // BC-only administrative geography (see regions.py / add_stepcode_columns.py) -
+  // NULL for every home outside BC.
+  regional_district: { column: "regional_district", type: "string" },
   climate_zone: { column: "climate_zone", type: "number" },
   has_gas: { column: "has_gas", type: "string" },
   has_heat_pump: { column: "has_heat_pump", type: "string" },
@@ -166,7 +169,7 @@ const ALLOWED_FILTERS: Record<string, { column: string; type: "string" | "number
 // source_year remains in national_homes only for data-provenance purposes.
 const ALLOWED_GROUP_BY = new Set([
   "PROVINCE", "eval_type", "year_built", "year_entry", "BUILDINGTYPE", "house_type",
-  "city", "climate_zone", "has_gas", "has_heat_pump", "has_cooling", "is_dual_fuel",
+  "city", "regional_district", "climate_zone", "has_gas", "has_heat_pump", "has_cooling", "is_dual_fuel",
   "primary_heating_system", "primary_space_heating_fuel", "step_achieved",
   "tedi_size_bucket", "ach_step", "meui_step_achieved", "tedi_step_achieved",
   "el_achieved", "PDHWFUEL", "dhw_type_group", "dhw_secondary_combo",
@@ -791,27 +794,34 @@ export default async (req: Request) => {
         // the mean path's (group_value, n, avg_value, min_value, max_value)
         // exactly - app.js's chart code reads avg_value either way and never
         // has to know which statistic actually produced it.
+        //
+        // Written as nested subqueries rather than a WITH ... AS (...) CTE
+        // on purpose: production traffic goes through a read-only reverse
+        // proxy (see readonly_proxy.py on the self-hosted sqld box) that
+        // only forwards statements starting with the literal word SELECT,
+        // to stop a leaked token from writing/dropping anything - a CTE
+        // starts with WITH and was being rejected with a 403, breaking every
+        // chart under the "Median" statistic toggle. A nested subquery is
+        // the same query, still a single read-only SELECT.
         const partitionClause = groupBy ? "PARTITION BY group_value " : "";
         const nullGuard = `(${metricExpr}) IS NOT NULL`;
         const combinedWhere = where ? `${where} AND ${nullGuard}` : `WHERE ${nullGuard}`;
         const sql = `
-          WITH base AS (
-            SELECT ${selectGroup} (${metricExpr}) AS val
-            FROM national_homes
-            ${combinedWhere}
-          ),
-          ranked AS (
-            SELECT ${groupBy ? "group_value," : ""} val,
-                   ROW_NUMBER() OVER (${partitionClause}ORDER BY val) AS rn,
-                   COUNT(*) OVER (${partitionClause}) AS cnt
-            FROM base
-          )
           SELECT ${groupBy ? "group_value," : ""}
                  MAX(cnt) AS n,
                  AVG(val) AS avg_value,
                  NULL AS min_value,
                  NULL AS max_value
-          FROM ranked
+          FROM (
+            SELECT ${groupBy ? "group_value," : ""} val,
+                   ROW_NUMBER() OVER (${partitionClause}ORDER BY val) AS rn,
+                   COUNT(*) OVER (${partitionClause}) AS cnt
+            FROM (
+              SELECT ${selectGroup} (${metricExpr}) AS val
+              FROM national_homes
+              ${combinedWhere}
+            )
+          )
           WHERE rn IN ((cnt + 1) / 2, (cnt + 2) / 2)
           ${groupBy ? "GROUP BY group_value" : ""}
           ORDER BY ${groupBy ? "group_value" : "n"}
