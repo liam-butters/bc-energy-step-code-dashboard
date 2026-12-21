@@ -85,6 +85,12 @@
     // the discovery-style counts used elsewhere (e.g. drawStackedBars100's
     // % breakdowns) are unaffected by stat, since there's no "median count".
     stat: 'mean', collapseYears: false,
+    // Chart-local toggles (not global filters) for the MEUI/TEDI %
+    // improvement charts only - excludes homes that performed worse than
+    // the reference house (negative improvement), which otherwise drag the
+    // average down and obscure how often the %-improvement compliance
+    // pathway is actually usable at all.
+    excludeNegativeMeuiImp: false, excludeNegativeTediImp: false,
     ef: { elec: null, gas: null, propane: null, oil: null } // null = use the default for that fuel
   };
 
@@ -168,12 +174,41 @@
       if (!rows || !rows.length) return [];
       if (state.collapseYears) {
         var r = rows[0];
-        return (r.n == null) ? [] : [{ year: 'all', avg: r.avg_value, n: r.n }];
+        return (r.n == null) ? [] : [{ year: 'all', avg: r.avg_value, min: r.min_value, max: r.max_value, n: r.n }];
       }
-      return rows.map(function (r) { return { year: r.group_value, avg: r.avg_value, n: r.n }; })
+      return rows.map(function (r) { return { year: r.group_value, avg: r.avg_value, min: r.min_value, max: r.max_value, n: r.n }; })
         .filter(function (r) { return r.year != null; })
         .sort(function (a, b) { return a.year - b.year; });
     });
+  }
+
+  // Overall min/max across every row returned for a chart (every displayed
+  // year, or the single collapsed-years row) - lets each "avg by year" chart
+  // show the extremes behind its average, so an outlier-driven average
+  // (e.g. a MEUI % improvement chart dragged by a handful of absurd rows)
+  // is visible without having to go digging in the raw data.
+  function overallRange(rows, minKeys, maxKeys) {
+    var mins = [], maxes = [];
+    (rows || []).forEach(function (r) {
+      minKeys.forEach(function (k) { if (r[k] != null) mins.push(r[k]); });
+      maxKeys.forEach(function (k) { if (r[k] != null) maxes.push(r[k]); });
+    });
+    if (!mins.length || !maxes.length) return null;
+    return { min: Math.min.apply(null, mins), max: Math.max.apply(null, maxes) };
+  }
+
+  // Renders/updates a small "Max: X  ·  Min: Y" line right after a chart's
+  // box - reuses the chart's own valueFmt so units/scaling/sign match the
+  // bars exactly. Pass range: null to clear it (no numeric data this draw).
+  function renderRangeNote(boxEl, range, valueFmt) {
+    if (!boxEl || !boxEl.parentElement) return;
+    var note = boxEl.parentElement.querySelector('.chart-range-note');
+    if (!note) {
+      note = document.createElement('p');
+      note.className = 'chart-note chart-range-note';
+      boxEl.insertAdjacentElement('afterend', note);
+    }
+    note.textContent = range ? ('Max: ' + valueFmt(range.max) + '   \u00b7   Min: ' + valueFmt(range.min)) : '';
   }
 
   // Two independent fetchAvgByYear calls (has_gas=No / has_gas=Yes), merged
@@ -187,8 +222,8 @@
     var gasFilters = Object.assign({}, filters, { has_gas: 'Yes' });
     return Promise.all([fetchAvgByYear(metric, electricFilters), fetchAvgByYear(metric, gasFilters)]).then(function (results) {
       var byYear = {};
-      results[0].forEach(function (r) { byYear[r.year] = Object.assign(byYear[r.year] || { year: r.year }, { electric: r.avg, electricN: r.n }); });
-      results[1].forEach(function (r) { byYear[r.year] = Object.assign(byYear[r.year] || { year: r.year }, { gas: r.avg, gasN: r.n }); });
+      results[0].forEach(function (r) { byYear[r.year] = Object.assign(byYear[r.year] || { year: r.year }, { electric: r.avg, electricMin: r.min, electricMax: r.max, electricN: r.n }); });
+      results[1].forEach(function (r) { byYear[r.year] = Object.assign(byYear[r.year] || { year: r.year }, { gas: r.avg, gasMin: r.min, gasMax: r.max, gasN: r.n }); });
       return Object.keys(byYear).map(function (k) { return byYear[k]; })
         .sort(function (a, b) { return a.year === 'all' ? -1 : b.year === 'all' ? 1 : a.year - b.year; });
     });
@@ -430,6 +465,18 @@
     var x1 = d3.scaleBand().domain(series.map(function (s) { return s.key; })).range([0, x.bandwidth()]).padding(0.12);
     var allVals = [];
     rows.forEach(function (d) { series.forEach(function (s) { if (d[s.key] != null) allVals.push(d[s.key]); }); });
+    // opts.avgLine (optional): [{ year, avg }, ...] from fetchAvgByYear on
+    // the same metric, pooled across both series - overlaid as a line so
+    // the overall average is visible alongside how far apart (bimodal) the
+    // two groups' own bars are, instead of just picking one or the other.
+    var avgLineData = [];
+    if (opts.avgLine && opts.avgLine.length) {
+      var avgByYear = {};
+      opts.avgLine.forEach(function (d) { avgByYear[String(d.year)] = d.avg; });
+      avgLineData = rows.map(function (d) { return { year: d.year, value: avgByYear[String(d.year)] }; })
+        .filter(function (d) { return d.value != null; });
+      avgLineData.forEach(function (d) { allVals.push(d.value); });
+    }
     var max = d3.max(allVals) || 1;
     var y = d3.scaleLinear().domain([0, max * 1.18]).nice().range([height - margin.bottom, margin.top]);
     function xLabel(d) { return state.collapseYears ? 'All years' : yearLabel(Number(d)); }
@@ -464,6 +511,23 @@
       });
     });
 
+    if (avgLineData.length) {
+      var lineGen = d3.line()
+        .x(function (d) { return x(String(d.year)) + x.bandwidth() / 2; })
+        .y(function (d) { return y(d.value); });
+      g.append('path').datum(avgLineData).attr('d', lineGen)
+        .style('fill', 'none').style('stroke', 'var(--ink-primary)').style('stroke-width', 2)
+        .style('stroke-dasharray', '4,3');
+      var pts = g.selectAll('circle.avg-line-pt').data(avgLineData).join('circle').attr('class', 'avg-line-pt')
+        .attr('cx', function (d) { return x(String(d.year)) + x.bandwidth() / 2; })
+        .attr('cy', function (d) { return y(d.value); })
+        .attr('r', 3.5).style('fill', 'var(--ink-primary)');
+      pts.on('mousemove', function (event, d) {
+        var yl = state.collapseYears ? 'All years' : yearLabel(d.year);
+        showTooltip(el, '<b>Overall average, ' + yl + '</b><br>' + opts.valueFmt(d.value) + (opts.unit ? ' ' + opts.unit : ''), event.clientX, event.clientY);
+      }).on('mouseleave', hideTooltip);
+    }
+
     var legend = d3.select(el.parentElement).select('.chart-legend');
     if (legend.empty()) legend = d3.select(el.parentElement).insert('div', '.chart-note').attr('class', 'chart-legend');
     legend.selectAll('*').remove();
@@ -472,6 +536,11 @@
       item.append('span').attr('class', 'swatch').style('background', s.color);
       item.append('span').text(s.label);
     });
+    if (avgLineData.length) {
+      var avgItem = legend.append('span').attr('class', 'legend-item');
+      avgItem.append('span').attr('class', 'swatch').style('background', 'var(--ink-primary)');
+      avgItem.append('span').text('Overall average (both groups pooled)');
+    }
   }
 
   function drawStackedBars100(el, breakdown, opts) {
@@ -524,26 +593,64 @@
     });
   }
 
+  // Greedy word-wrap using real SVG text measurement (getComputedTextLength
+  // on a hidden, reused <text> node) rather than a character-count guess -
+  // exact regardless of font/zoom. Used by drawHBars so a long label (e.g.
+  // "Electric primary, gas/propane secondary") wraps onto a second line
+  // instead of overflowing past the chart's left edge and getting clipped.
+  function wrapTextLines(text, maxWidth, fontSize) {
+    var measurer = wrapTextLines._measurer;
+    if (!measurer) {
+      var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.style.cssText = 'position:absolute;visibility:hidden;width:0;height:0;overflow:hidden;';
+      measurer = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      svg.appendChild(measurer);
+      document.body.appendChild(svg);
+      wrapTextLines._measurer = measurer;
+    }
+    measurer.style.fontSize = fontSize;
+    var words = String(text).split(' ');
+    var lines = [], current = words[0] || '';
+    for (var i = 1; i < words.length; i++) {
+      measurer.textContent = current + ' ' + words[i];
+      if (measurer.getComputedTextLength() <= maxWidth) { current += ' ' + words[i]; }
+      else { lines.push(current); current = words[i]; }
+    }
+    lines.push(current);
+    return lines;
+  }
+
   function drawHBars(el, rows, opts) {
     opts = opts || {};
     var width = Math.max(el.clientWidth || 320, 260);
-    var rowH = 28;
-    var height = Math.max(60, rows.length * rowH + 20);
-    var svg = ensureSvg(el, width, height, opts.label);
-    if (!rows.length) { emptyState(svg, width, height); return; }
     var labelW = Math.min(width * 0.32, 160);
     var valueW = 70;
     var left = labelW + 10;
     var right = width - valueW - 10;
+    var labelFontSize = '0.78rem';
+    var lineH = 13;
+    rows.forEach(function (d) { d._labelLines = wrapTextLines(d.label, labelW, labelFontSize); });
+    var maxLines = d3.max(rows, function (d) { return d._labelLines.length; }) || 1;
+    var rowH = Math.max(28, maxLines * lineH + 14);
+    var height = Math.max(60, rows.length * rowH + 20);
+    var svg = ensureSvg(el, width, height, opts.label);
+    if (!rows.length) { emptyState(svg, width, height); return; }
     var max = d3.max(rows, function (d) { return d.avg; }) || 1;
     var x = d3.scaleLinear().domain([0, max]).range([0, right - left]);
     var g = svg.append('g');
     var rowSel = g.selectAll('g.hbar-row').data(rows).join('g').attr('class', 'hbar-row')
       .attr('transform', function (d, i) { return 'translate(0,' + (i * rowH + 6) + ')'; });
-    rowSel.append('text').attr('x', labelW).attr('y', rowH / 2).attr('dy', '0.32em').attr('text-anchor', 'end')
-      .style('fill', 'var(--ink-primary)').style('font-size', '0.78rem').text(function (d) { return d.label; });
+    rowSel.append('text').attr('x', labelW).attr('y', rowH / 2).attr('text-anchor', 'end')
+      .style('fill', 'var(--ink-primary)').style('font-size', labelFontSize)
+      .each(function (d) {
+        var n = d._labelLines.length;
+        d3.select(this).selectAll('tspan').data(d._labelLines).join('tspan')
+          .attr('x', labelW)
+          .attr('dy', function (_, i) { return i === 0 ? ((1 - n) * lineH / 2 + 4) + 'px' : lineH + 'px'; })
+          .text(function (t) { return t; });
+      });
     var bars = rowSel.append('rect')
-      .attr('x', left).attr('y', 3).attr('height', rowH - 10)
+      .attr('x', left).attr('y', rowH / 2 - 9).attr('height', 18)
       .attr('width', function (d) { return Math.max(1, x(d.avg)); })
       .style('fill', 'var(--series-1)').attr('rx', 3);
     rowSel.append('text').attr('x', function (d) { return left + x(d.avg) + 6; }).attr('y', rowH / 2).attr('dy', '0.32em')
@@ -646,8 +753,9 @@
       // HEATEDFLOORAREA is stored in m² - converted here (not in the query)
       // since every other consumer of this metric (the Entries-by-year
       // count above, the Comparisons/Map metric registry) still wants m².
-      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * SQFT_PER_SQM; });
+      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * SQFT_PER_SQM; if (r.min != null) r.min = r.min * SQFT_PER_SQM; if (r.max != null) r.max = r.max * SQFT_PER_SQM; });
       drawAvgByYearBars(box3, rows, { key: 'avg', valueFmt: fmt0, unit: 'ft²', label: 'Avg floor area by year' });
+      renderRangeNote(box3, overallRange(rows, ['min'], ['max']), fmt0);
     });
     // EGHDESHTLOSS/ERSDesCoolLoss are stored in watts - HOT2000's native
     // unit - converted here to BTU/h (not in the query itself, since
@@ -656,23 +764,27 @@
     // way, then divide by SQFT_PER_SQM to go from a per-m\u00b2 to a per-ft\u00b2 basis.
     var box4 = document.getElementById('chartDesignHeatLossAvg'); loadingState(box4);
     fetchAvgByYear('EGHDESHTLOSS', filters).then(function (rows) {
-      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * BTUH_PER_WATT; });
+      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * BTUH_PER_WATT; if (r.min != null) r.min = r.min * BTUH_PER_WATT; if (r.max != null) r.max = r.max * BTUH_PER_WATT; });
       drawAvgByYearBars(box4, rows, { key: 'avg', valueFmt: fmt0, unit: 'BTU/h', label: 'Avg design heat loss by year' });
+      renderRangeNote(box4, overallRange(rows, ['min'], ['max']), fmt0);
     });
     var box5 = document.getElementById('chartDesignCoolLoadAvg'); loadingState(box5);
     fetchAvgByYear('ERSDesCoolLoss', filters).then(function (rows) {
-      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * BTUH_PER_WATT; });
+      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * BTUH_PER_WATT; if (r.min != null) r.min = r.min * BTUH_PER_WATT; if (r.max != null) r.max = r.max * BTUH_PER_WATT; });
       drawAvgByYearBars(box5, rows, { key: 'avg', valueFmt: fmt0, unit: 'BTU/h', label: 'Avg design heat gain by year' });
+      renderRangeNote(box5, overallRange(rows, ['min'], ['max']), fmt0);
     });
     var box6 = document.getElementById('chartDesignHeatLossPerAreaAvg'); loadingState(box6);
     fetchAvgByYear('design_heat_loss_per_area', filters).then(function (rows) {
-      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * BTUH_PER_WATT / SQFT_PER_SQM; });
+      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * BTUH_PER_WATT / SQFT_PER_SQM; if (r.min != null) r.min = r.min * BTUH_PER_WATT / SQFT_PER_SQM; if (r.max != null) r.max = r.max * BTUH_PER_WATT / SQFT_PER_SQM; });
       drawAvgByYearBars(box6, rows, { key: 'avg', valueFmt: fmt1, unit: 'BTU/h/ft²', label: 'Avg design heat loss per floor area by year' });
+      renderRangeNote(box6, overallRange(rows, ['min'], ['max']), fmt1);
     });
     var box7 = document.getElementById('chartDesignCoolLoadPerAreaAvg'); loadingState(box7);
     fetchAvgByYear('design_cool_load_per_area', filters).then(function (rows) {
-      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * BTUH_PER_WATT / SQFT_PER_SQM; });
+      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * BTUH_PER_WATT / SQFT_PER_SQM; if (r.min != null) r.min = r.min * BTUH_PER_WATT / SQFT_PER_SQM; if (r.max != null) r.max = r.max * BTUH_PER_WATT / SQFT_PER_SQM; });
       drawAvgByYearBars(box7, rows, { key: 'avg', valueFmt: fmt1, unit: 'BTU/h/ft²', label: 'Avg design heat gain per floor area by year' });
+      renderRangeNote(box7, overallRange(rows, ['min'], ['max']), fmt1);
     });
   }
 
@@ -681,16 +793,26 @@
     fetchAvgByYear('rounded_ach', filters).then(function (rows) {
       var last = rows[rows.length - 1];
       document.getElementById('kpiAch').textContent = last ? fmt1(last.avg) : '—';
-      drawAvgByYearBars(document.getElementById('chartAchAvg'), rows, { key: 'avg', valueFmt: fmt1, unit: 'ACH50', label: 'Avg ACH50 by year', thresholds: ACH_STEP_THRESHOLDS });
+      var box = document.getElementById('chartAchAvg');
+      drawAvgByYearBars(box, rows, { key: 'avg', valueFmt: fmt1, unit: 'ACH50', label: 'Avg ACH50 by year', thresholds: ACH_STEP_THRESHOLDS });
+      renderRangeNote(box, overallRange(rows, ['min'], ['max']), fmt1);
     });
     loadingState(document.getElementById('chartAchStep'));
     fetchCategoryByYear('ach_step', filters, { catOrder: ['0', '1', '2', '3', '4', '5'] }).then(function (b) {
       drawStackedBars100(document.getElementById('chartAchStep'), b, { labelFn: function (k) { return labelFor('ach_step', k); }, label: 'Airtightness step by year' });
     });
     loadingState(document.getElementById('chartNlaAvg'));
-    fetchAvgByYear('NLA', filters).then(function (rows) { drawAvgByYearBars(document.getElementById('chartNlaAvg'), rows, { key: 'avg', valueFmt: fmt1, label: 'Avg NLA by year', thresholds: NLA_STEP_THRESHOLDS }); });
+    fetchAvgByYear('NLA', filters).then(function (rows) {
+      var box = document.getElementById('chartNlaAvg');
+      drawAvgByYearBars(box, rows, { key: 'avg', valueFmt: fmt1, label: 'Avg NLA by year', thresholds: NLA_STEP_THRESHOLDS });
+      renderRangeNote(box, overallRange(rows, ['min'], ['max']), fmt1);
+    });
     loadingState(document.getElementById('chartNlrAvg'));
-    fetchAvgByYear('calculated_nlr', filters).then(function (rows) { drawAvgByYearBars(document.getElementById('chartNlrAvg'), rows, { key: 'avg', valueFmt: fmt1, label: 'Avg NLR by year', thresholds: NLR_STEP_THRESHOLDS }); });
+    fetchAvgByYear('calculated_nlr', filters).then(function (rows) {
+      var box = document.getElementById('chartNlrAvg');
+      drawAvgByYearBars(box, rows, { key: 'avg', valueFmt: fmt1, label: 'Avg NLR by year', thresholds: NLR_STEP_THRESHOLDS });
+      renderRangeNote(box, overallRange(rows, ['min'], ['max']), fmt1);
+    });
   }
 
   function renderMeui() {
@@ -698,15 +820,23 @@
     fetchAvgByYear('calculated_meui', filters).then(function (rows) {
       var last = rows[rows.length - 1];
       document.getElementById('kpiMeui').textContent = last ? fmt1(last.avg) : '—';
-      drawAvgByYearBars(document.getElementById('chartMeuiAvg'), rows, { key: 'avg', valueFmt: fmt1, unit: 'kWh/m²/yr', label: 'Avg MEUI by year' });
+      var box = document.getElementById('chartMeuiAvg');
+      drawAvgByYearBars(box, rows, { key: 'avg', valueFmt: fmt1, unit: 'kWh/m²/yr', label: 'Avg MEUI by year' });
+      renderRangeNote(box, overallRange(rows, ['min'], ['max']), fmt1);
     });
     loadingState(document.getElementById('chartMeuiStep'));
     fetchCategoryByYear('meui_step_achieved', filters, { catOrder: ['0', '1', '2', '3', '4', '5'] }).then(function (b) {
       drawStackedBars100(document.getElementById('chartMeuiStep'), b, { labelFn: function (k) { return labelFor('meui_step_achieved', k); }, label: 'MEUI step by year' });
     });
     loadingState(document.getElementById('chartMeuiImpAvg'));
-    fetchAvgByYear('calculated_meui_pct_improvement', filters).then(function (rows) {
-      drawAvgByYearBars(document.getElementById('chartMeuiImpAvg'), rows, { key: 'avg', valueFmt: function (n) { return fmt1(n) + '%'; }, label: 'Avg MEUI % improvement by year' });
+    var meuiImpFilters = state.excludeNegativeMeuiImp
+      ? Object.assign({}, filters, { calculated_meui_pct_improvement: 0 })
+      : filters;
+    fetchAvgByYear('calculated_meui_pct_improvement', meuiImpFilters).then(function (rows) {
+      var box = document.getElementById('chartMeuiImpAvg');
+      var pctFmt = function (n) { return fmt1(n) + '%'; };
+      drawAvgByYearBars(box, rows, { key: 'avg', valueFmt: pctFmt, label: 'Avg MEUI % improvement by year' });
+      renderRangeNote(box, overallRange(rows, ['min'], ['max']), pctFmt);
     });
   }
 
@@ -715,44 +845,68 @@
     fetchAvgByYear('calculated_tedi', filters).then(function (rows) {
       var last = rows[rows.length - 1];
       document.getElementById('kpiTedi').textContent = last ? fmt1(last.avg) : '—';
-      drawAvgByYearBars(document.getElementById('chartTediAvg'), rows, { key: 'avg', valueFmt: fmt1, unit: 'kWh/m²/yr', label: 'Avg TEDI by year' });
+      var box = document.getElementById('chartTediAvg');
+      drawAvgByYearBars(box, rows, { key: 'avg', valueFmt: fmt1, unit: 'kWh/m²/yr', label: 'Avg TEDI by year' });
+      renderRangeNote(box, overallRange(rows, ['min'], ['max']), fmt1);
     });
     loadingState(document.getElementById('chartTediStep'));
     fetchCategoryByYear('tedi_step_achieved', filters, { catOrder: ['0', '1', '2', '3', '4', '5'] }).then(function (b) {
       drawStackedBars100(document.getElementById('chartTediStep'), b, { labelFn: function (k) { return labelFor('tedi_step_achieved', k); }, label: 'TEDI step by year' });
     });
     loadingState(document.getElementById('chartTediImpAvg'));
-    fetchAvgByYear('calculated_tedi_pct_imp', filters).then(function (rows) {
-      drawAvgByYearBars(document.getElementById('chartTediImpAvg'), rows, { key: 'avg', valueFmt: function (n) { return fmt1(n) + '%'; }, label: 'Avg TEDI % improvement by year' });
+    // calculated_tedi_pct_imp's zero-crossing is the same whether it's read
+    // as the stored 0-1 fraction or the displayed percentage, so the filter
+    // value is plain 0 either way - no *100 needed here, unlike display.
+    var tediImpFilters = state.excludeNegativeTediImp
+      ? Object.assign({}, filters, { calculated_tedi_pct_imp: 0 })
+      : filters;
+    fetchAvgByYear('calculated_tedi_pct_imp', tediImpFilters).then(function (rows) {
+      // calculated_tedi_pct_imp is stored as a 0-1 fraction (same convention
+      // as the BC-only dashboard's own tedi_imp) - multiply by 100 for
+      // display, same as that dashboard's fmt1(n * 100).
+      var box = document.getElementById('chartTediImpAvg');
+      var pctFmt = function (n) { return fmt1(n * 100) + '%'; };
+      drawAvgByYearBars(box, rows, { key: 'avg', valueFmt: pctFmt, label: 'Avg TEDI % improvement by year' });
+      renderRangeNote(box, overallRange(rows, ['min'], ['max']), pctFmt);
     });
   }
 
   function renderEmissions() {
     var filters = currentFilters();
     // GHGs/GHG intensity are split into all-electric vs. has-gas homes
-    // (matching the BC-only dashboard's own Emissions tab) rather than
-    // pooled into one line - GHGs are strongly bimodal between the two
-    // groups, so a single pooled average is misleading. The KPI tile still
-    // shows the overall pooled average (one headline number, not a split).
-    fetchAvgByYear('ghg_kg', applyCustomFactors(filters, 'ghg_kg')).then(function (rows) {
+    // (matching the BC-only dashboard's own Emissions tab), since GHGs are
+    // strongly bimodal between the two groups and a single pooled average
+    // bar would be misleading on its own - but the pooled average is still
+    // overlaid as a line (avgLine below) so both the overall trend and how
+    // far apart the two groups sit are visible together. The KPI tile uses
+    // this same pooled number as its one headline figure.
+    var ghgPooledByYear = fetchAvgByYear('ghg_kg', applyCustomFactors(filters, 'ghg_kg')).then(function (rows) {
       var last = rows[rows.length - 1];
       document.getElementById('kpiGhg').textContent = last ? fmt0(last.avg) : '—';
+      return rows;
     });
+    var ghgiPooledByYear = fetchAvgByYear('calculated_ghgi', applyCustomFactors(filters, 'calculated_ghgi'));
     loadingState(document.getElementById('chartGhgAvg'));
-    fetchFuelSplitByYear('ghg_kg', applyCustomFactors(filters, 'ghg_kg')).then(function (rows) {
+    Promise.all([fetchFuelSplitByYear('ghg_kg', applyCustomFactors(filters, 'ghg_kg')), ghgPooledByYear]).then(function (r) {
+      var rows = r[0], pooled = r[1];
       var series = [
         { key: 'electric', nKey: 'electricN', label: 'All-electric', color: FUEL_SPLIT_COLORS.electric },
         { key: 'gas', nKey: 'gasN', label: 'Has gas', color: FUEL_SPLIT_COLORS.gas }
       ];
-      drawFuelSplitByYearBars(document.getElementById('chartGhgAvg'), rows, { valueFmt: fmt0, unit: 'kg CO2e/yr', series: series, label: 'Avg GHGs by year - all-electric vs. has gas' });
+      var box = document.getElementById('chartGhgAvg');
+      drawFuelSplitByYearBars(box, rows, { valueFmt: fmt0, unit: 'kg CO2e/yr', series: series, avgLine: pooled, label: 'Avg GHGs by year - all-electric vs. has gas' });
+      renderRangeNote(box, overallRange(rows, ['electricMin', 'gasMin'], ['electricMax', 'gasMax']), fmt0);
     });
     loadingState(document.getElementById('chartGhgIntensityAvg'));
-    fetchFuelSplitByYear('calculated_ghgi', applyCustomFactors(filters, 'calculated_ghgi')).then(function (rows) {
+    Promise.all([fetchFuelSplitByYear('calculated_ghgi', applyCustomFactors(filters, 'calculated_ghgi')), ghgiPooledByYear]).then(function (r) {
+      var rows = r[0], pooled = r[1];
       var series = [
         { key: 'electric', nKey: 'electricN', label: 'All-electric', color: FUEL_SPLIT_COLORS.electric },
         { key: 'gas', nKey: 'gasN', label: 'Has gas', color: FUEL_SPLIT_COLORS.gas }
       ];
-      drawFuelSplitByYearBars(document.getElementById('chartGhgIntensityAvg'), rows, { valueFmt: fmt1, unit: 'kg CO2e/m²/yr', series: series, label: 'Avg GHG intensity by year - all-electric vs. has gas' });
+      var box = document.getElementById('chartGhgIntensityAvg');
+      drawFuelSplitByYearBars(box, rows, { valueFmt: fmt1, unit: 'kg CO2e/m²/yr', series: series, avgLine: pooled, label: 'Avg GHG intensity by year - all-electric vs. has gas' });
+      renderRangeNote(box, overallRange(rows, ['electricMin', 'gasMin'], ['electricMax', 'gasMax']), fmt1);
     });
     loadingState(document.getElementById('chartElStep'));
     fetchCategoryByYear('el_achieved', filters).then(function (b) {
@@ -825,7 +979,24 @@
   function renderComparisons() {
     var metric = currentComparisonMetric();
     var box1 = document.getElementById('chartProvinceComparison'); loadingState(box1);
-    fetchProvinceComparison(metric.key).then(function (rows) {
+    // For the two GHG metrics, show each province's own electricity
+    // emissions factor (kg CO2e/GJ) next to its bar - this is usually why a
+    // province's GHGs look high or low (a dirty vs. clean electricity
+    // grid), not the homes themselves. Skipped while a custom electricity
+    // EF override is active (Emissions tab), since that one flat value
+    // replaces every province's own default and the per-province numbers
+    // below would no longer be what's actually driving the chart.
+    var isGhgMetric = metric.key === 'ghg_kg' || metric.key === 'calculated_ghgi';
+    var efByProvince = (isGhgMetric && state.ef.elec == null) ? fetchProvinceComparison('elec_ef_default_gj') : Promise.resolve(null);
+    Promise.all([fetchProvinceComparison(metric.key), efByProvince]).then(function (r) {
+      var rows = r[0], efRows = r[1];
+      if (efRows) {
+        var efByCode = {}; efRows.forEach(function (er) { efByCode[er.province] = er.avg; });
+        rows = rows.map(function (row) {
+          var ef = efByCode[row.province];
+          return ef == null ? row : Object.assign({}, row, { label: row.label + ' (' + fmt1(ef) + ' kg CO2e/GJ elec.)' });
+        });
+      }
       drawHBars(box1, rows, { valueFmt: metric.fmt, label: 'Province comparison: ' + metric.label });
     });
     var box2 = document.getElementById('chartDistribution'); loadingState(box2);
@@ -973,11 +1144,18 @@
     document.getElementById('collapseYearsFilter').checked = state.collapseYears;
     document.getElementById('collapseYearsFilter').addEventListener('change', function (e) { state.collapseYears = e.target.checked; onFiltersChanged(); });
 
+    // Chart-local toggles - re-render just their own tab, not the whole
+    // cache (unlike the filter bar's controls above), since they don't
+    // change what data the OTHER charts on that tab need.
+    document.getElementById('meuiImpExcludeNegative').addEventListener('change', function (e) { state.excludeNegativeMeuiImp = e.target.checked; renderMeui(); });
+    document.getElementById('tediImpExcludeNegative').addEventListener('change', function (e) { state.excludeNegativeTediImp = e.target.checked; renderTedi(); });
+
     document.getElementById('resetFilters').addEventListener('click', function () {
       state = Object.assign({}, state, {
         province: 'BC', evalType: '', buildingType: '', climateZone: '', murb: '', stepAchieved: '',
         yearBasis: 'year_built', yearFrom: MIN_YEAR, yearTo: MAX_YEAR,
         stat: 'mean', collapseYears: false,
+        excludeNegativeMeuiImp: false, excludeNegativeTediImp: false,
       });
       document.getElementById('provinceFilter').value = 'BC';
       document.getElementById('evalTypeFilter').value = '';
@@ -990,6 +1168,8 @@
       document.getElementById('yearToFilter').value = String(MAX_YEAR);
       document.getElementById('statFilter').value = 'mean';
       document.getElementById('collapseYearsFilter').checked = false;
+      document.getElementById('meuiImpExcludeNegative').checked = false;
+      document.getElementById('tediImpExcludeNegative').checked = false;
       onFiltersChanged(); refreshScopePills();
     });
 
@@ -1006,6 +1186,15 @@
     hint.classList.toggle('custom', active);
   }
 
+  // 1 kWh = 0.0036 GJ - state.ef.* (and the ef_elec/etc. API params) are
+  // always stored/sent in kg CO2e/GJ; efUnitToggle only changes how a typed
+  // value is interpreted and how the inputs are displayed, per Liam's
+  // request to be able to type the BC Building Code's own electricity
+  // factor directly in the kg CO2e/kWh it's actually published in.
+  var GJ_PER_KWH = 0.0036;
+  function gjToKwh(v) { return v * GJ_PER_KWH; }
+  function kwhToGj(v) { return v / GJ_PER_KWH; }
+
   function initEmissionsFactors() {
     var toggle = document.getElementById('efToggle'), body = document.getElementById('efBody');
     toggle.addEventListener('click', function () {
@@ -1014,12 +1203,31 @@
       body.hidden = expanded;
     });
 
-    var fields = [['efElec', 'elec'], ['efGas', 'gas'], ['efPropane', 'propane'], ['efOil', 'oil']];
+    var fields = [['efElec', 'elec', null], ['efGas', 'gas', 50], ['efPropane', 'propane', 59.87], ['efOil', 'oil', 72.13]];
+    var unitSelect = document.getElementById('efUnitToggle');
+    function unitLabel() { return unitSelect.value === 'kWh' ? 'kg CO2e / kWh' : 'kg CO2e / GJ'; }
+    function refreshUnitDisplay() {
+      var label = unitLabel();
+      var toKwh = unitSelect.value === 'kWh';
+      fields.forEach(function (f) {
+        document.getElementById('efUnit' + f[1].charAt(0).toUpperCase() + f[1].slice(1)).textContent = label;
+        var input = document.getElementById(f[0]);
+        // Re-render the input's own value (state.ef.* is the source of
+        // truth, always in GJ) and the placeholder in the newly-selected
+        // unit, so switching units never silently changes what's applied.
+        var stored = state.ef[f[1]];
+        input.value = stored == null ? '' : (toKwh ? gjToKwh(stored) : stored);
+        if (f[2] != null) input.placeholder = String(toKwh ? Math.round(gjToKwh(f[2]) * 10000) / 10000 : f[2]);
+      });
+    }
+    unitSelect.addEventListener('change', refreshUnitDisplay);
+
     fields.forEach(function (pair) {
       var input = document.getElementById(pair[0]);
       input.addEventListener('change', function () {
         var raw = input.value.trim();
-        state.ef[pair[1]] = raw === '' ? null : Number(raw);
+        var val = raw === '' ? null : Number(raw);
+        state.ef[pair[1]] = val == null ? null : (unitSelect.value === 'kWh' ? kwhToGj(val) : val);
         refreshEfHint();
         onFiltersChanged();
       });
@@ -1071,5 +1279,19 @@
     applyScopeGate();
     updateSubtitle();
     renderActiveTab();
+  });
+
+  // Every chart is a plain SVG sized once, in pixels, from its container's
+  // clientWidth at render time (drawAvgByYearBars/drawStackedBars100/etc.) -
+  // there's no ResizeObserver inside them, so a chart rendered at one window
+  // width stays that pixel width forever, leaving a growing gap on one side
+  // if the window (or the side panel/pane) is later resized wider. Cheap to
+  // fix here instead: a resized active tab's charts are just redrawn, from
+  // apiGet's already-cached responses (same filters -> same cache key), not
+  // re-fetched. Debounced since 'resize' fires continuously while dragging.
+  var resizeRedrawTimer = null;
+  window.addEventListener('resize', function () {
+    clearTimeout(resizeRedrawTimer);
+    resizeRedrawTimer = setTimeout(function () { renderActiveTab(true); }, 200);
   });
 })();

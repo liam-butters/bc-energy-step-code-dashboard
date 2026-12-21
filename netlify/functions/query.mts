@@ -86,9 +86,17 @@ const GROUP_BY_EXPR: Record<string, string> = {
   // than a handful of clean categories. Every other PDHWFUEL value already
   // has one consistent casing. dhw_type_group/dhw_secondary_combo below are
   // unaffected - they already compare via LOWER().
+  //
+  // Natural Gas and Propane are combined into one "Gas/Propane" segment
+  // (per Liam's request - the two burn-the-same-way fuels were splitting
+  // the chart into more segments than useful), and "Not applicable" and
+  // "Solar" (both small, and "not applicable" isn't a fuel at all) fold
+  // into "Other" - everything else (Electricity, Oil, Mixed Wood,
+  // Hardwood, Softwood, Wood Pellets) is left as its own segment.
   PDHWFUEL: `(CASE
-    WHEN LOWER("PDHWFUEL") = 'natural gas' THEN 'Natural Gas'
+    WHEN LOWER("PDHWFUEL") IN (${DHW_GAS_FUELS_SQL}) THEN 'Gas/Propane'
     WHEN LOWER("PDHWFUEL") = 'mixed wood' THEN 'Mixed Wood'
+    WHEN LOWER("PDHWFUEL") IN ('not applicable', 'solar') THEN 'Other'
     ELSE "PDHWFUEL" END)`,
   dhw_type_group: `(CASE
     WHEN LOWER("PDHWFUEL") = 'electricity' AND LOWER("PDHWTYPE") IN (${DHW_TANK_TYPES_SQL}) THEN 'Electric - Tank'
@@ -140,6 +148,15 @@ const ALLOWED_FILTERS: Record<string, { column: string; type: "string" | "number
   el_achieved: { column: "el_achieved", type: "number" },
   PDHWFUEL: { column: GROUP_BY_EXPR.PDHWFUEL, type: "string", raw: true },
   dhw_type_group: { column: GROUP_BY_EXPR.dhw_type_group, type: "string", raw: true },
+  // Lets the MEUI/TEDI % improvement charts' "exclude values below 0%"
+  // toggle (app.js) drop negative-improvement rows before averaging - those
+  // rows were dragging the average down and burying how often homes
+  // actually use the %-improvement compliance pathway at all. Both
+  // columns' zero-crossing is the same regardless of calculated_tedi_pct_imp
+  // being stored as a 0-1 fraction rather than a percentage, so a plain
+  // >= 0 filter needs no unit conversion here.
+  calculated_meui_pct_improvement: { column: "calculated_meui_pct_improvement", type: "number", op: ">=" },
+  calculated_tedi_pct_imp: { column: "calculated_tedi_pct_imp", type: "number", op: ">=" },
 };
 
 // Columns that may be used as a GROUP BY dimension. source_year (which raw
@@ -161,6 +178,10 @@ const ALLOWED_METRICS = new Set([
   "rounded_ach", "calculated_nlr", "NLA", "calculated_meui_pct_improvement",
   "calculated_tedi_pct_imp", "step_achieved", "HEATEDFLOORAREA", "FLOORAREA",
   "EGHDESHTLOSS", "ERSDesCoolLoss",
+  // One fixed value per province (see PROV_ELEC_EF_GJ, add_stepcode_columns.py) -
+  // queried grouped by PROVINCE so the Comparisons tab's GHG chart can show
+  // each province's own electricity emissions factor next to its bar.
+  "elec_ef_default_gj",
 ]);
 
 // Fixed BC Building Code emissions factors (kg CO2e per GJ) for the three

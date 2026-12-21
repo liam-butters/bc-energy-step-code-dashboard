@@ -141,7 +141,7 @@
     <div class="chart-card"><h3>MEUI step achieved, by year</h3><div class="chart-box" id="chartMeuiStep"></div><p class="chart-note">% of homes in that year at each MEUI step.</p></div>
   </div>
   <div class="chart-row">
-    <div class="chart-card wide"><h3>Avg. MEUI % improvement, by year</h3><div class="chart-box" id="chartMeuiImpAvg"></div><p class="chart-note">% improvement over the CSA F280 reference house.</p></div>
+    <div class="chart-card wide"><h3>Avg. MEUI % improvement, by year</h3><label class="chart-toggle"><input type="checkbox" id="meuiImpExcludeNegative"> Exclude values below 0% (homes that performed worse than the reference house)</label><div class="chart-box" id="chartMeuiImpAvg"></div><p class="chart-note">% improvement over the CSA F280 reference house.</p></div>
   </div>
 </section>
 
@@ -152,7 +152,7 @@
     <div class="chart-card"><h3>TEDI step achieved, by year</h3><div class="chart-box" id="chartTediStep"></div><p class="chart-note">% of homes in that year at each TEDI step.</p></div>
   </div>
   <div class="chart-row">
-    <div class="chart-card wide"><h3>Avg. TEDI % improvement, by year</h3><div class="chart-box" id="chartTediImpAvg"></div><p class="chart-note">% improvement over the CSA F280 reference house.</p></div>
+    <div class="chart-card wide"><h3>Avg. TEDI % improvement, by year</h3><label class="chart-toggle"><input type="checkbox" id="tediImpExcludeNegative"> Exclude values below 0% (homes that performed worse than the reference house)</label><div class="chart-box" id="chartTediImpAvg"></div><p class="chart-note">% improvement over the CSA F280 reference house.</p></div>
   </div>
 </section>
 
@@ -171,11 +171,20 @@
         Canada's published figure) - entering a value below applies that one flat number to every home instead,
         regardless of province. Override any of them to see those figures recalculated under a different emissions
         scenario - everything else about the underlying energy-use data stays the same.</p>
+      <label class="ef-unit-select">Enter factors in
+        <select id="efUnitToggle" aria-label="Emissions factor unit">
+          <option value="GJ">kg CO2e / GJ</option>
+          <option value="kWh">kg CO2e / kWh</option>
+        </select>
+      </label>
+      <p class="ef-note">BC's own Building Code (BCBC) publishes its electricity factor in kg CO2e/kWh - switch
+        above to enter or compare a factor in that unit instead; it's converted to kg CO2e/GJ automatically
+        (everything is stored and calculated in GJ under the hood).</p>
       <div class="ef-grid">
-        <label>Electricity <span class="ef-unit">kg CO2e / GJ</span><input type="number" id="efElec" step="0.001" placeholder="varies by province"></label>
-        <label>Natural gas <span class="ef-unit">kg CO2e / GJ</span><input type="number" id="efGas" step="0.01" placeholder="50"></label>
-        <label>Propane <span class="ef-unit">kg CO2e / GJ</span><input type="number" id="efPropane" step="0.01" placeholder="59.87"></label>
-        <label>Heating oil <span class="ef-unit">kg CO2e / GJ</span><input type="number" id="efOil" step="0.01" placeholder="72.13"></label>
+        <label>Electricity <span class="ef-unit" id="efUnitElec">kg CO2e / GJ</span><input type="number" id="efElec" step="0.001" placeholder="varies by province"></label>
+        <label>Natural gas <span class="ef-unit" id="efUnitGas">kg CO2e / GJ</span><input type="number" id="efGas" step="0.01" placeholder="50"></label>
+        <label>Propane <span class="ef-unit" id="efUnitPropane">kg CO2e / GJ</span><input type="number" id="efPropane" step="0.01" placeholder="59.87"></label>
+        <label>Heating oil <span class="ef-unit" id="efUnitOil">kg CO2e / GJ</span><input type="number" id="efOil" step="0.01" placeholder="72.13"></label>
       </div>
       <button type="button" class="reset-btn" id="efReset">Reset to defaults</button>
     </div>

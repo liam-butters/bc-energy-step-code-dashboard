@@ -148,6 +148,11 @@ header.masthead p.subtitle {
 .ef-toggle-hint.custom { color: var(--accent-green); }
 .ef-body { padding: 0 16px 16px 16px; border-top: 1px solid var(--border); }
 .ef-note { font-size: 0.8rem; color: var(--ink-secondary); line-height: 1.5; margin: 14px 0; }
+.ef-unit-select { display: flex; align-items: center; gap: 8px; font-size: 0.78rem; color: var(--ink-secondary); margin: 14px 0 0 0; }
+.ef-unit-select select {
+  font: inherit; font-size: 0.8rem; padding: 5px 8px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--ink-primary);
+}
 .ef-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 14px; }
 .ef-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem; color: var(--ink-secondary); }
 .ef-grid .ef-unit { color: var(--ink-tertiary); }
@@ -196,6 +201,9 @@ header.masthead p.subtitle {
 .chart-card.wide { grid-column: 1 / -1; }
 .chart-card h3 { margin: 0 0 10px 0; font-size: 0.92rem; font-weight: 600; color: var(--ink-primary); }
 .chart-card p.chart-note { margin: 8px 0 0 0; font-size: 0.76rem; color: var(--ink-tertiary); }
+.chart-card p.chart-range-note { font-variant-numeric: tabular-nums; color: var(--ink-secondary); }
+.chart-card label.chart-toggle { display: block; margin: -4px 0 10px 0; font-size: 0.76rem; color: var(--ink-secondary); cursor: pointer; }
+.chart-card label.chart-toggle input[type="checkbox"] { margin-right: 4px; vertical-align: middle; }
 .chart-row-note { margin: -6px 0 14px 0; font-size: 0.76rem; color: var(--ink-tertiary); }
 .chart-box { position: relative; min-height: 230px; }
 .chart-box svg text { font-family: inherit; }
