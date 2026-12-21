@@ -546,6 +546,13 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
             denom_area = heated_floor_area if heated_floor_area else floor_area
             if denom_area:
                 calculated_tedi = _round((aux_energy / 1000) / denom_area * 277.7777778, 2)
+                # A real home always has some thermal energy demand - a
+                # non-zero AUXENERGY that still rounds to 0.00 kWh/m2/yr here
+                # is a data artifact, not a legitimate reading, same as the
+                # AUXENERGY==0 sentinel just above. Left as 0.00 it would sit
+                # in the "Avg TEDI by year" average as a bogus perfect score.
+                if calculated_tedi == 0:
+                    calculated_tedi = None
     out['calculated_tedi'] = calculated_tedi
 
     ref_hl_air = _num(r.get('RefHLAir'))
