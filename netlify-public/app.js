@@ -27,6 +27,9 @@
   // too (not just on the BC-only dashboard) since step_achieved/el_achieved
   // are computed nationwide as a comparative "what if under the BC Energy
   // Step Code" metric - see add_stepcode_columns.py.
+  var SQFT_PER_SQM = 10.7639;
+  var BTUH_PER_WATT = 3.412142;
+
   var ACH_STEP_THRESHOLDS = [
     { value: 2.5, label: 'Step 3' },
     { value: 1.5, label: 'Step 4' },
@@ -640,33 +643,36 @@
     });
     var box3 = document.getElementById('chartFloorAreaAvg'); loadingState(box3);
     fetchAvgByYear('HEATEDFLOORAREA', filters).then(function (rows) {
-      drawAvgByYearBars(box3, rows, { key: 'avg', valueFmt: fmt0, unit: 'm²', label: 'Avg floor area by year' });
+      // HEATEDFLOORAREA is stored in m² - converted here (not in the query)
+      // since every other consumer of this metric (the Entries-by-year
+      // count above, the Comparisons/Map metric registry) still wants m².
+      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * SQFT_PER_SQM; });
+      drawAvgByYearBars(box3, rows, { key: 'avg', valueFmt: fmt0, unit: 'ft²', label: 'Avg floor area by year' });
     });
     // EGHDESHTLOSS/ERSDesCoolLoss are stored in watts - HOT2000's native
-    // unit - but a whole home's design heat loss/gain reads far more
-    // naturally in kW (e.g. "7.5 kW" vs "7500 W"), so avg is converted here
-    // rather than in the query itself (AVG(W)/1000 === AVG(W/1000), so this
-    // is exact, not an approximation). The per-floor-area charts below stay
-    // in W/m\u00b2 - dividing by floor area already brings those values down
-    // to a range (tens, not thousands) where W/m\u00b2 reads naturally and kW/m\u00b2
-    // would be an awkward small decimal.
+    // unit - converted here to BTU/h (not in the query itself, since
+    // AVG(W)*BTUH_PER_WATT === AVG(W*BTUH_PER_WATT), so this is exact, not
+    // an approximation). The per-floor-area charts below convert the same
+    // way, then divide by SQFT_PER_SQM to go from a per-m\u00b2 to a per-ft\u00b2 basis.
     var box4 = document.getElementById('chartDesignHeatLossAvg'); loadingState(box4);
     fetchAvgByYear('EGHDESHTLOSS', filters).then(function (rows) {
-      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg / 1000; });
-      drawAvgByYearBars(box4, rows, { key: 'avg', valueFmt: fmt1, unit: 'kW', label: 'Avg design heat loss by year' });
+      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * BTUH_PER_WATT; });
+      drawAvgByYearBars(box4, rows, { key: 'avg', valueFmt: fmt0, unit: 'BTU/h', label: 'Avg design heat loss by year' });
     });
     var box5 = document.getElementById('chartDesignCoolLoadAvg'); loadingState(box5);
     fetchAvgByYear('ERSDesCoolLoss', filters).then(function (rows) {
-      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg / 1000; });
-      drawAvgByYearBars(box5, rows, { key: 'avg', valueFmt: fmt1, unit: 'kW', label: 'Avg design heat gain by year' });
+      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * BTUH_PER_WATT; });
+      drawAvgByYearBars(box5, rows, { key: 'avg', valueFmt: fmt0, unit: 'BTU/h', label: 'Avg design heat gain by year' });
     });
     var box6 = document.getElementById('chartDesignHeatLossPerAreaAvg'); loadingState(box6);
     fetchAvgByYear('design_heat_loss_per_area', filters).then(function (rows) {
-      drawAvgByYearBars(box6, rows, { key: 'avg', valueFmt: fmt1, unit: 'W/m²', label: 'Avg design heat loss per floor area by year' });
+      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * BTUH_PER_WATT / SQFT_PER_SQM; });
+      drawAvgByYearBars(box6, rows, { key: 'avg', valueFmt: fmt1, unit: 'BTU/h/ft²', label: 'Avg design heat loss per floor area by year' });
     });
     var box7 = document.getElementById('chartDesignCoolLoadPerAreaAvg'); loadingState(box7);
     fetchAvgByYear('design_cool_load_per_area', filters).then(function (rows) {
-      drawAvgByYearBars(box7, rows, { key: 'avg', valueFmt: fmt1, unit: 'W/m²', label: 'Avg design heat gain per floor area by year' });
+      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * BTUH_PER_WATT / SQFT_PER_SQM; });
+      drawAvgByYearBars(box7, rows, { key: 'avg', valueFmt: fmt1, unit: 'BTU/h/ft²', label: 'Avg design heat gain per floor area by year' });
     });
   }
 
