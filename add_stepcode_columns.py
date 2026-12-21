@@ -489,6 +489,16 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
             ach_step = 3
         elif air50p <= 3 and _s(type_of_house) != 'single detached' and is_house:
             ach_step = 3
+        else:
+            # Blower-door test WAS done (air50p is a real, non-sentinel
+            # value - see the air50p = _num(...) or None fix above) but
+            # didn't meet any step's threshold - a Fail, same as
+            # tedi_step_achieved/meui_step_achieved's own 0 for this case.
+            # Previously stayed None here, which fetchCategoryByYear's
+            # category discovery treats as "not present" and drops entirely
+            # - so failing homes vanished from the Airtightness step
+            # achieved chart instead of counting as Fail.
+            ach_step = 0
     out['ach_step'] = ach_step
 
     nlr_step = None
