@@ -42,6 +42,8 @@ import unicodedata
 from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 
+from regions import CITY_TO_REGION, UNMAPPED_LABEL
+
 DB_PATH = Path(__file__).parent / 'national.db'
 ANALYSIS_DIR = Path(__file__).parent.parent
 BC_HDD_PATH = ANALYSIS_DIR / 'HDDs for H2K Weather Locations' / 'HDDs for H2K Weather Locations.xlsx'
@@ -49,6 +51,7 @@ F280_PATH = ANALYSIS_DIR / 'HDDs for H2K Weather Locations' / 'F280 Weather Loca
 HOT2000_PATH = Path(__file__).parent / 'hot2000_climate_stations.json'
 MEUI_HELPER_PATH = ANALYSIS_DIR / 'MEUI Helper String Table' / 'MEUI Helper String Table.xlsx'
 GAP_REPORT_PATH = Path(__file__).parent / 'unmatched_weather_locations.csv'
+UNMAPPED_CITIES_REPORT_PATH = Path(__file__).parent / 'unmapped_bc_cities.csv'
 
 PROV_ALIAS = {'YK': 'YT', 'NF': 'NL'}
 
@@ -766,7 +769,7 @@ NEW_COLUMNS = {
     'tedi_step_5_max': 'REAL', 'tedi_step_achieved': 'REAL', 'ac_pct_coverage_estimate': 'TEXT',
     'calculated_meui': 'REAL', 'meui_step_achieved': 'REAL', 'calculated_meui_pct_improvement': 'REAL',
     'meui_pct_improvement_step_achieved': 'REAL', 'overall_meui_achieved': 'REAL', 'step_achieved': 'REAL',
-    'tedi_size_bucket': 'TEXT',
+    'tedi_size_bucket': 'TEXT', 'regional_district': 'TEXT',
 }
 
 RAW_INPUT_COLUMNS = [
@@ -812,7 +815,7 @@ def main():
             cur.execute(f'ALTER TABLE national_homes ADD COLUMN "{col}" {sqltype}')
     conn.commit()
 
-    select_cols = ['id', 'WEATHERLOC', 'PROVINCE'] + RAW_INPUT_COLUMNS
+    select_cols = ['id', 'WEATHERLOC', 'PROVINCE', 'city'] + RAW_INPUT_COLUMNS
     quoted = ','.join(f'"{c}"' for c in select_cols)
     cur.execute(f'SELECT {quoted} FROM national_homes')
 
@@ -822,6 +825,7 @@ def main():
 
     hdd_cache = {}
     unmatched_locations = {}
+    unmapped_bc_cities = {}
     batch = []
     n = 0
     print('Computing derived columns for every home...')
@@ -842,6 +846,22 @@ def main():
         fields['hdd'] = hdd
         fields['climate_zone'] = climate_zone
         fields['hdd_match_source'] = source
+
+        # Regional districts are a BC-specific administrative geography -
+        # CITY_TO_REGION (regions.py) was built by hand from the BC-only
+        # dashboard's own conditioned-data city list, so it's only meaningful
+        # (and only populated) for BC rows. "city" here is already
+        # normalize_city(CLIENTCITY) from build_national.py, the same
+        # normalization CITY_TO_REGION's keys were built against.
+        if province == 'BC':
+            city = rowdict['city']
+            region = CITY_TO_REGION.get(city)
+            if region is None:
+                region = UNMAPPED_LABEL
+                unmapped_bc_cities[city] = unmapped_bc_cities.get(city, 0) + 1
+            fields['regional_district'] = region
+        else:
+            fields['regional_district'] = None
 
         batch.append([fields[c] for c in update_cols] + [rowdict['id']])
         n += 1
@@ -872,6 +892,14 @@ def main():
     total_unmatched = sum(unmatched_locations.values())
     print(f'Unmatched weather locations: {len(unmatched_locations)} distinct, affecting {total_unmatched} homes.')
     print(f'Gap report written to {GAP_REPORT_PATH}')
+
+    with open(UNMAPPED_CITIES_REPORT_PATH, 'w', encoding='utf-8') as f:
+        f.write('city,home_count\n')
+        for city, cnt in sorted(unmapped_bc_cities.items(), key=lambda kv: -kv[1]):
+            f.write(f'"{city}",{cnt}\n')
+    total_unmapped_cities = sum(unmapped_bc_cities.values())
+    print(f'Unmapped BC cities (regional_district): {len(unmapped_bc_cities)} distinct, affecting {total_unmapped_cities} homes.')
+    print(f'Unmapped-cities report written to {UNMAPPED_CITIES_REPORT_PATH}')
 
 
 if __name__ == '__main__':

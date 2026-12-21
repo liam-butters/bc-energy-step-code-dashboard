@@ -115,6 +115,10 @@ header.masthead p.subtitle {
   display: flex; flex-direction: column; gap: 4px;
   font-size: 0.78rem; color: var(--ink-secondary); min-width: 0;
 }
+/* ".filters > label" above outranks the UA default "[hidden] { display: none }"
+   (class+type beats a bare attribute selector), so the regional-district
+   filter's [hidden] toggle (BC-only) needs this to actually hide it. */
+.filters > label[hidden] { display: none; }
 .filters select, .filters input {
   min-width: 150px; font: inherit; font-size: 0.85rem; padding: 6px 8px;
   border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--ink-primary);

@@ -68,6 +68,10 @@
 
   var state = {
     province: 'BC', evalType: '', buildingType: '', climateZone: '', murb: '', stepAchieved: '',
+    // regional_district is BC-only (see regions.py) - cleared whenever
+    // province isn't BC. city is the normalized municipality name, available
+    // nationwide.
+    regionalDistrict: '', city: '',
     // 'year_built' (YEARBUILT's year - when the home was constructed) is the
     // default basis for every "by year" chart/filter, incl. "Entries by
     // year" (which should count homes by construction vintage, not by when
@@ -130,6 +134,8 @@
     if (state.evalType) f.eval_type = state.evalType;
     if (state.buildingType) f.building_type = state.buildingType;
     if (state.climateZone) f.climate_zone = state.climateZone;
+    if (state.province === 'BC' && state.regionalDistrict) f.regional_district = state.regionalDistrict;
+    if (state.city) f.city = state.city;
     if (state.murb === 'murb') f.is_murb = 1;
     else if (state.murb === 'non-murb') f.is_murb = 0;
     if (state.stepAchieved !== '') f.step_achieved = state.stepAchieved;
@@ -1076,6 +1082,61 @@
     });
   }
 
+  // Regional districts are a BC-only administrative geography (see
+  // regions.py) - the column is NULL everywhere else, so the dropdown is
+  // hidden outside BC rather than just showing "All regional districts"
+  // for a filter that could never narrow anything down.
+  function populateRegionalDistrictFilter() {
+    var label = document.getElementById('regionalDistrictLabel');
+    var sel = document.getElementById('regionalDistrictFilter');
+    if (state.province !== 'BC') {
+      label.hidden = true;
+      sel.innerHTML = '';
+      return Promise.resolve();
+    }
+    label.hidden = false;
+    return apiGet({ mode: 'aggregate', group_by: 'regional_district', metric: 'HEATEDFLOORAREA', province: 'BC' }).then(function (rows) {
+      var options = [['', 'All regional districts']];
+      (rows || []).forEach(function (r) {
+        if (r.group_value) options.push([r.group_value, r.group_value + ' (' + fmt0(r.n) + ')']);
+      });
+      populateSelect(sel, options, state.regionalDistrict);
+    });
+  }
+
+  // Scoped to the current province (and, within BC, the current regional
+  // district if one is selected) so the list stays a manageable length
+  // instead of every municipality in the country at once.
+  function populateCityFilter() {
+    var sel = document.getElementById('cityFilter');
+    var params = { mode: 'aggregate', group_by: 'city', metric: 'HEATEDFLOORAREA' };
+    if (state.province) params.province = state.province;
+    if (state.province === 'BC' && state.regionalDistrict) params.regional_district = state.regionalDistrict;
+    return apiGet(params).then(function (rows) {
+      var options = [['', 'All municipalities']];
+      (rows || []).forEach(function (r) {
+        if (r.group_value) options.push([r.group_value, r.group_value + ' (' + fmt0(r.n) + ')']);
+      });
+      populateSelect(sel, options, state.city);
+    });
+  }
+
+  // Province changed (via the dropdown or a scope pill) - the previously
+  // selected regional district/municipality almost certainly doesn't apply
+  // to the new province, so both are cleared before repopulating.
+  function onProvinceChanged() {
+    state.regionalDistrict = '';
+    state.city = '';
+    document.getElementById('regionalDistrictFilter').value = '';
+    document.getElementById('cityFilter').value = '';
+    // These two just refresh the dropdowns' own option lists - nothing
+    // downstream needs to wait on them, since state.regionalDistrict/city
+    // are already cleared above by the time onFiltersChanged reads them.
+    populateRegionalDistrictFilter();
+    populateCityFilter();
+    onFiltersChanged();
+  }
+
   // Every chart-card heading's original text, cached once up front, so "by
   // year" can be stripped (Collapse years on) and the "Avg."/"Median" prefix
   // swapped (Statistic filter) without losing information on repeated
@@ -1116,8 +1177,19 @@
 
   function initFilters() {
     populateSelect(document.getElementById('provinceFilter'), PROVINCES, state.province);
-    document.getElementById('provinceFilter').addEventListener('change', function (e) { state.province = e.target.value; onFiltersChanged(); refreshScopePills(); });
+    document.getElementById('provinceFilter').addEventListener('change', function (e) { state.province = e.target.value; onProvinceChanged(); refreshScopePills(); });
     document.getElementById('evalTypeFilter').addEventListener('change', function (e) { state.evalType = e.target.value; onFiltersChanged(); });
+
+    populateRegionalDistrictFilter();
+    populateCityFilter();
+    document.getElementById('regionalDistrictFilter').addEventListener('change', function (e) {
+      state.regionalDistrict = e.target.value;
+      state.city = '';
+      document.getElementById('cityFilter').value = '';
+      populateCityFilter();
+      onFiltersChanged();
+    });
+    document.getElementById('cityFilter').addEventListener('change', function (e) { state.city = e.target.value; onFiltersChanged(); });
 
     document.getElementById('yearBasisFilter').value = state.yearBasis;
     document.getElementById('yearBasisFilter').addEventListener('change', function (e) { state.yearBasis = e.target.value; onFiltersChanged(); });
@@ -1153,6 +1225,7 @@
     document.getElementById('resetFilters').addEventListener('click', function () {
       state = Object.assign({}, state, {
         province: 'BC', evalType: '', buildingType: '', climateZone: '', murb: '', stepAchieved: '',
+        regionalDistrict: '', city: '',
         yearBasis: 'year_built', yearFrom: MIN_YEAR, yearTo: MAX_YEAR,
         stat: 'mean', collapseYears: false,
         excludeNegativeMeuiImp: false, excludeNegativeTediImp: false,
@@ -1161,6 +1234,8 @@
       document.getElementById('evalTypeFilter').value = '';
       document.getElementById('buildingTypeFilter').value = '';
       document.getElementById('climateZoneFilter').value = '';
+      document.getElementById('regionalDistrictFilter').value = '';
+      document.getElementById('cityFilter').value = '';
       document.getElementById('stepAchievedFilter').value = '';
       document.getElementById('murbFilter').value = '';
       document.getElementById('yearBasisFilter').value = 'year_built';
@@ -1170,6 +1245,8 @@
       document.getElementById('collapseYearsFilter').checked = false;
       document.getElementById('meuiImpExcludeNegative').checked = false;
       document.getElementById('tediImpExcludeNegative').checked = false;
+      populateRegionalDistrictFilter();
+      populateCityFilter();
       onFiltersChanged(); refreshScopePills();
     });
 
@@ -1252,7 +1329,7 @@
       btn.addEventListener('click', function () {
         state.province = p[0];
         document.getElementById('provinceFilter').value = p[0];
-        onFiltersChanged(); refreshScopePills();
+        onProvinceChanged(); refreshScopePills();
       });
       row.appendChild(btn);
     });
