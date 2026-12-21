@@ -631,6 +631,8 @@
     var box1 = document.getElementById('chartEntryCount'); loadingState(box1);
     fetchAvgByYear('HEATEDFLOORAREA', filters).then(function (rows) {
       drawAvgByYearBars(box1, rows, { key: 'n', valueFmt: fmt0, label: 'Entries by year' });
+      var total = rows.reduce(function (sum, r) { return sum + (r.n || 0); }, 0);
+      document.getElementById('kpiTotalEntries').textContent = fmt0(total);
     });
     var box2 = document.getElementById('chartOverallStep'); loadingState(box2);
     fetchCategoryByYear('step_achieved', filters, { catOrder: ['0', '1', '2', '3', '4', '5'] }).then(function (b) {
