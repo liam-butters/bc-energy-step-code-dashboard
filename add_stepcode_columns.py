@@ -354,7 +354,12 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
         primary_system = 'Furnace w/o AC'
     out['primary_heating_system'] = primary_system
 
-    air50p = _num(r.get('AIR50P'))
+    # A literal 0 here is HOT2000's "blower door test not done" sentinel, not
+    # a real airtightness result - no house is perfectly airtight. Folded
+    # into None at the source so every downstream use (rounded_ach, ach_step,
+    # calculated_nlr) treats it as missing consistently, same as the curated
+    # BC-only workbook's own ZERO_AS_MISSING convention for 'ach'.
+    air50p = _num(r.get('AIR50P')) or None
     out['rounded_ach'] = _round(air50p, 2) if air50p is not None else None
 
     egh_elec = _num(r.get('EGHFCONELEC'))
@@ -556,9 +561,16 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
             calculated_tedi_pct_imp = _round((ref_total - egh_total) / ref_total, 2)
     out['calculated_tedi_pct_imp'] = calculated_tedi_pct_imp
 
-    tedi_pct_imp_3 = 20 if (hsevol is not None and hsevol >= 300) else 10
-    tedi_pct_imp_4 = 40 if (hsevol is not None and hsevol >= 300) else 30
-    tedi_pct_imp_5 = 70 if (hsevol is not None and hsevol >= 300) else 60
+    # calculated_tedi_pct_imp is a 0-1 fraction (same convention as the
+    # curated workbook's own "Calc'd TEDI % Imp" / extract_data.py's
+    # tedi_imp - display multiplies by 100, the stored value doesn't), so
+    # these step thresholds must be fractions too, not literal percentages -
+    # 20/40/70 compared against a value that never exceeds ~1 meant this
+    # %-improvement pathway could never actually award a step (confirmed:
+    # it never fired across the full dataset before this fix).
+    tedi_pct_imp_3 = 0.20 if (hsevol is not None and hsevol >= 300) else 0.10
+    tedi_pct_imp_4 = 0.40 if (hsevol is not None and hsevol >= 300) else 0.30
+    tedi_pct_imp_5 = 0.70 if (hsevol is not None and hsevol >= 300) else 0.60
 
     def tedi_max(cz, base_offsets):
         """base_offsets: dict climate_zone -> (base, next, hdd_floor, hdd_span)."""
@@ -823,9 +835,18 @@ def main():
     if batch:
         cur.executemany(update_sql, batch)
     conn.commit()
+
+    # NLA (raw NRCan column, not one of NEW_COLUMNS above) uses a literal 0
+    # the same way AIR50P does - "not tested/not applicable", never a real
+    # home's actual leakage area - but it's exposed directly as its own
+    # dashboard metric (query.mts's ALLOWED_METRICS/YEAR_METRIC_COLS), so it
+    # needs cleaning up here too, not just in the derived columns above.
+    nla_cleared = cur.execute('UPDATE national_homes SET NLA = NULL WHERE NLA = 0').rowcount
+    conn.commit()
     conn.close()
 
     print(f'Done: {n} rows updated with {len(NEW_COLUMNS)} new columns.')
+    print(f'Cleared {nla_cleared} sentinel NLA=0 values to NULL.')
 
     with open(GAP_REPORT_PATH, 'w', encoding='utf-8') as f:
         f.write('weatherloc,province,home_count\n')
