@@ -58,49 +58,17 @@ function json(data: unknown, init?: { status?: number }) {
   return Response.json(data, { status: init?.status, headers: CORS_HEADERS });
 }
 
-// query-string param -> { column, type }. Only these can be filtered on.
-// year/year_min/year_max are NOT here - they're handled specially in
-// buildWhere()/yearBasisColumn() below, since which raw column they filter
-// (year_built or year_entry) depends on the request's own year_basis param.
-const ALLOWED_FILTERS: Record<string, { column: string; type: "string" | "number"; op?: string }> = {
-  province: { column: "PROVINCE", type: "string" },
-  eval_type: { column: "eval_type", type: "string" },
-  building_type: { column: "BUILDINGTYPE", type: "string" },
-  house_type: { column: "house_type", type: "string" },
-  city: { column: "city", type: "string" },
-  climate_zone: { column: "climate_zone", type: "number" },
-  has_gas: { column: "has_gas", type: "string" },
-  has_heat_pump: { column: "has_heat_pump", type: "string" },
-  has_cooling: { column: "has_cooling", type: "string" },
-  primary_heating_system: { column: "primary_heating_system", type: "string" },
-  primary_space_heating_fuel: { column: "primary_space_heating_fuel", type: "string" },
-  step_achieved: { column: "step_achieved", type: "number" },
-  is_murb: { column: "is_murb", type: "number" },
-  ach_step: { column: "ach_step", type: "number" },
-  meui_step_achieved: { column: "meui_step_achieved", type: "number" },
-  tedi_step_achieved: { column: "tedi_step_achieved", type: "number" },
-  el_achieved: { column: "el_achieved", type: "number" },
-};
-
-// Columns that may be used as a GROUP BY dimension. source_year (which raw
-// yearly CSV a row came from - roughly when NRCan published it, not a
-// property of the home) is deliberately NOT here: the "by year" charts group
-// by year_built or year_entry instead (see year_basis), per Liam's request -
-// source_year remains in national_homes only for data-provenance purposes.
-const ALLOWED_GROUP_BY = new Set([
-  "PROVINCE", "eval_type", "year_built", "year_entry", "BUILDINGTYPE", "house_type",
-  "city", "climate_zone", "has_gas", "has_heat_pump", "has_cooling", "is_dual_fuel",
-  "primary_heating_system", "primary_space_heating_fuel", "step_achieved",
-  "tedi_size_bucket", "ach_step", "meui_step_achieved", "tedi_step_achieved",
-  "el_achieved", "PDHWFUEL", "dhw_type_group", "dhw_secondary_combo",
-]);
-
 // Two group_by keys aren't real columns - they're derived from PDHWFUEL/
 // PDHWTYPE/SDHWFUEL via the exact same fuel/type categorization the BC-only
 // dashboard computes in Python (see dhw_type_group_label/
 // dhw_secondary_combo_label in extract_data.py) - kept identical here so the
 // two dashboards' water-heating charts agree. Any (groupBy in ALLOWED_GROUP_BY)
-// not listed here is a real column, quoted as-is.
+// not listed here is a real column, quoted as-is. Declared above
+// ALLOWED_FILTERS so PDHWFUEL/dhw_type_group's filter entries below can embed
+// the same expression a per-category filter (e.g. fetchCategoryByYear's
+// per-value calls) needs to match against - a plain `"PDHWFUEL" = ?` would
+// miss rows under the other casing, or (for dhw_type_group) not exist as a
+// column at all.
 const DHW_TANK_TYPES_SQL =
   "'conserver tank','conventional tank','conventional tank (pilot)','integrated heat pump'," +
   "'induced draft fan','induced draft fan (pilot)','heater w/ induced draft fan'," +
@@ -139,6 +107,53 @@ const GROUP_BY_EXPR: Record<string, string> = {
 function groupBySql(groupBy: string): string {
   return GROUP_BY_EXPR[groupBy] || `"${groupBy}"`;
 }
+
+// query-string param -> { column, type }. Only these can be filtered on.
+// year/year_min/year_max are NOT here - they're handled specially in
+// buildWhere()/yearBasisColumn() below, since which raw column they filter
+// (year_built or year_entry) depends on the request's own year_basis param.
+// PDHWFUEL/dhw_type_group use `raw: true` - their "column" is already a full
+// SQL expression (see GROUP_BY_EXPR above), not a bare identifier, so
+// buildWhere must not wrap it in quotes the way every other entry's column
+// name needs. Without this, fetchCategoryByYear's per-category filter calls
+// (app.js) silently matched nothing recognized here and fell through as if
+// unfiltered - every category came back with the same unfiltered total for
+// that year, which is exactly what produced an even 1/N split across every
+// fuel/type segment instead of their real, uneven market shares.
+const ALLOWED_FILTERS: Record<string, { column: string; type: "string" | "number"; op?: string; raw?: boolean }> = {
+  province: { column: "PROVINCE", type: "string" },
+  eval_type: { column: "eval_type", type: "string" },
+  building_type: { column: "BUILDINGTYPE", type: "string" },
+  house_type: { column: "house_type", type: "string" },
+  city: { column: "city", type: "string" },
+  climate_zone: { column: "climate_zone", type: "number" },
+  has_gas: { column: "has_gas", type: "string" },
+  has_heat_pump: { column: "has_heat_pump", type: "string" },
+  has_cooling: { column: "has_cooling", type: "string" },
+  primary_heating_system: { column: "primary_heating_system", type: "string" },
+  primary_space_heating_fuel: { column: "primary_space_heating_fuel", type: "string" },
+  step_achieved: { column: "step_achieved", type: "number" },
+  is_murb: { column: "is_murb", type: "number" },
+  ach_step: { column: "ach_step", type: "number" },
+  meui_step_achieved: { column: "meui_step_achieved", type: "number" },
+  tedi_step_achieved: { column: "tedi_step_achieved", type: "number" },
+  el_achieved: { column: "el_achieved", type: "number" },
+  PDHWFUEL: { column: GROUP_BY_EXPR.PDHWFUEL, type: "string", raw: true },
+  dhw_type_group: { column: GROUP_BY_EXPR.dhw_type_group, type: "string", raw: true },
+};
+
+// Columns that may be used as a GROUP BY dimension. source_year (which raw
+// yearly CSV a row came from - roughly when NRCan published it, not a
+// property of the home) is deliberately NOT here: the "by year" charts group
+// by year_built or year_entry instead (see year_basis), per Liam's request -
+// source_year remains in national_homes only for data-provenance purposes.
+const ALLOWED_GROUP_BY = new Set([
+  "PROVINCE", "eval_type", "year_built", "year_entry", "BUILDINGTYPE", "house_type",
+  "city", "climate_zone", "has_gas", "has_heat_pump", "has_cooling", "is_dual_fuel",
+  "primary_heating_system", "primary_space_heating_fuel", "step_achieved",
+  "tedi_size_bucket", "ach_step", "meui_step_achieved", "tedi_step_achieved",
+  "el_achieved", "PDHWFUEL", "dhw_type_group", "dhw_secondary_combo",
+]);
 
 // Numeric columns that may be averaged/aggregated.
 const ALLOWED_METRICS = new Set([
@@ -520,7 +535,8 @@ function buildWhere(params: URLSearchParams) {
     if (spec.type === "number" && Number.isNaN(value)) {
       throw new Error(`Invalid numeric value for ${key}`);
     }
-    clauses.push(`"${spec.column}" ${op} ?`);
+    const colSql = spec.raw ? spec.column : `"${spec.column}"`;
+    clauses.push(`${colSql} ${op} ?`);
     args.push(value);
   }
   // year_min/year_max aren't in ALLOWED_FILTERS - which column they filter
