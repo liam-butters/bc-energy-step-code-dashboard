@@ -16,6 +16,9 @@
   function yearLabel(y) { return PARTIAL_YEAR_LABELS[y] || String(y); }
 
   var SERIES_COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+  // Matches the BC-only dashboard's own FUEL_SPLIT_COLORS, for the two
+  // Emissions-tab charts split into all-electric vs. has-gas homes.
+  var FUEL_SPLIT_COLORS = { electric: '#2f7d6b', gas: '#c76b4a' };
 
   // Steps 3-5's ACH50 airtightness targets (BC Energy Step Code, Part 9).
   // Steps 1-2 have no line drawn (Step 1 has no airtightness target; the
@@ -167,6 +170,24 @@
       return rows.map(function (r) { return { year: r.group_value, avg: r.avg_value, n: r.n }; })
         .filter(function (r) { return r.year != null; })
         .sort(function (a, b) { return a.year - b.year; });
+    });
+  }
+
+  // Two independent fetchAvgByYear calls (has_gas=No / has_gas=Yes), merged
+  // by year into one row per year with both groups' values - for the
+  // Emissions tab's GHGs/GHG intensity charts, which must never pool
+  // all-electric and has-gas homes into a single average (see
+  // drawFuelSplitByYearBars). Respects collapseYears/stat exactly like a
+  // plain fetchAvgByYear call, since each half is one.
+  function fetchFuelSplitByYear(metric, filters) {
+    var electricFilters = Object.assign({}, filters, { has_gas: 'No' });
+    var gasFilters = Object.assign({}, filters, { has_gas: 'Yes' });
+    return Promise.all([fetchAvgByYear(metric, electricFilters), fetchAvgByYear(metric, gasFilters)]).then(function (results) {
+      var byYear = {};
+      results[0].forEach(function (r) { byYear[r.year] = Object.assign(byYear[r.year] || { year: r.year }, { electric: r.avg, electricN: r.n }); });
+      results[1].forEach(function (r) { byYear[r.year] = Object.assign(byYear[r.year] || { year: r.year }, { gas: r.avg, gasN: r.n }); });
+      return Object.keys(byYear).map(function (k) { return byYear[k]; })
+        .sort(function (a, b) { return a.year === 'all' ? -1 : b.year === 'all' ? 1 : a.year - b.year; });
     });
   }
 
@@ -388,6 +409,68 @@
     }
   }
 
+  // Two bars per year (e.g. all-electric vs. has-gas) instead of one -
+  // mirrors the BC-only dashboard's own drawFuelSplitByYearBars, used for
+  // the Emissions tab's GHGs/GHG intensity charts (see renderEmissions):
+  // pooling all-electric and has-gas homes into a single line would be
+  // misleading since GHGs are strongly bimodal between the two groups.
+  function drawFuelSplitByYearBars(el, yearRows, opts) {
+    opts = opts || {};
+    var width = Math.max(el.clientWidth || 320, 320);
+    var height = 280;
+    var margin = { top: 20, right: 12, bottom: 50, left: 46 };
+    var svg = ensureSvg(el, width, height, opts.label);
+    var series = opts.series; // [{ key, nKey, label, color }, ...]
+    var rows = yearRows.filter(function (d) { return series.some(function (s) { return d[s.key] != null; }); });
+    if (!rows.length) { emptyState(svg, width, height); return; }
+    var x = d3.scaleBand().domain(rows.map(function (d) { return String(d.year); })).range([margin.left, width - margin.right]).padding(0.2);
+    var x1 = d3.scaleBand().domain(series.map(function (s) { return s.key; })).range([0, x.bandwidth()]).padding(0.12);
+    var allVals = [];
+    rows.forEach(function (d) { series.forEach(function (s) { if (d[s.key] != null) allVals.push(d[s.key]); }); });
+    var max = d3.max(allVals) || 1;
+    var y = d3.scaleLinear().domain([0, max * 1.18]).nice().range([height - margin.bottom, margin.top]);
+    function xLabel(d) { return state.collapseYears ? 'All years' : yearLabel(Number(d)); }
+    var g = svg.append('g');
+    g.append('g').selectAll('line').data(y.ticks(4)).join('line')
+      .attr('x1', margin.left).attr('x2', width - margin.right)
+      .attr('y1', function (d) { return y(d); }).attr('y2', function (d) { return y(d); }).style('stroke', 'var(--grid-line)');
+    g.append('g').attr('transform', 'translate(0,' + (height - margin.bottom) + ')')
+      .call(d3.axisBottom(x).tickSize(0).tickFormat(xLabel))
+      .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('text').style('fill', 'var(--ink-secondary)').style('font-size', '0.68rem'); });
+    g.append('g').attr('transform', 'translate(' + margin.left + ',0)')
+      .call(d3.axisLeft(y).ticks(4).tickFormat(opts.valueFmt))
+      .call(function (gg) { gg.select('.domain').remove(); gg.selectAll('line').remove(); gg.selectAll('text').style('fill', 'var(--ink-secondary)').style('font-size', '0.72rem'); });
+
+    var yearGroups = g.selectAll('g.year-col').data(rows).join('g').attr('class', 'year-col')
+      .attr('transform', function (d) { return 'translate(' + x(String(d.year)) + ',0)'; });
+    yearGroups.each(function (yearRow) {
+      var gy = d3.select(this);
+      series.forEach(function (s) {
+        var v = yearRow[s.key];
+        if (v == null) return;
+        var bx = x1(s.key);
+        var rect = gy.append('rect')
+          .attr('x', bx).attr('width', x1.bandwidth())
+          .attr('y', y(v)).attr('height', (height - margin.bottom) - y(v))
+          .attr('rx', 2).style('fill', s.color);
+        rect.on('mousemove', function (event) {
+          var n = yearRow[s.nKey];
+          var yl = state.collapseYears ? 'All years' : yearLabel(yearRow.year);
+          showTooltip(el, '<b>' + s.label + ', ' + yl + '</b><br>' + opts.valueFmt(v) + (opts.unit ? ' ' + opts.unit : '') + (n != null ? ' · ' + fmt0(n) + ' homes' : ''), event.clientX, event.clientY);
+        }).on('mouseleave', hideTooltip);
+      });
+    });
+
+    var legend = d3.select(el.parentElement).select('.chart-legend');
+    if (legend.empty()) legend = d3.select(el.parentElement).insert('div', '.chart-note').attr('class', 'chart-legend');
+    legend.selectAll('*').remove();
+    series.forEach(function (s) {
+      var item = legend.append('span').attr('class', 'legend-item');
+      item.append('span').attr('class', 'swatch').style('background', s.color);
+      item.append('span').text(s.label);
+    });
+  }
+
   function drawStackedBars100(el, breakdown, opts) {
     opts = opts || {};
     var width = Math.max(el.clientWidth || 320, 280);
@@ -557,13 +640,31 @@
     fetchAvgByYear('HEATEDFLOORAREA', filters).then(function (rows) {
       drawAvgByYearBars(box3, rows, { key: 'avg', valueFmt: fmt0, unit: 'm²', label: 'Avg floor area by year' });
     });
+    // EGHDESHTLOSS/ERSDesCoolLoss are stored in watts - HOT2000's native
+    // unit - but a whole home's design heat loss/gain reads far more
+    // naturally in kW (e.g. "7.5 kW" vs "7500 W"), so avg is converted here
+    // rather than in the query itself (AVG(W)/1000 === AVG(W/1000), so this
+    // is exact, not an approximation). The per-floor-area charts below stay
+    // in W/m\u00b2 - dividing by floor area already brings those values down
+    // to a range (tens, not thousands) where W/m\u00b2 reads naturally and kW/m\u00b2
+    // would be an awkward small decimal.
     var box4 = document.getElementById('chartDesignHeatLossAvg'); loadingState(box4);
     fetchAvgByYear('EGHDESHTLOSS', filters).then(function (rows) {
-      drawAvgByYearBars(box4, rows, { key: 'avg', valueFmt: fmt0, unit: 'W', label: 'Avg design heat loss by year' });
+      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg / 1000; });
+      drawAvgByYearBars(box4, rows, { key: 'avg', valueFmt: fmt1, unit: 'kW', label: 'Avg design heat loss by year' });
     });
     var box5 = document.getElementById('chartDesignCoolLoadAvg'); loadingState(box5);
     fetchAvgByYear('ERSDesCoolLoss', filters).then(function (rows) {
-      drawAvgByYearBars(box5, rows, { key: 'avg', valueFmt: fmt0, unit: 'W', label: 'Avg design heat gain by year' });
+      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg / 1000; });
+      drawAvgByYearBars(box5, rows, { key: 'avg', valueFmt: fmt1, unit: 'kW', label: 'Avg design heat gain by year' });
+    });
+    var box6 = document.getElementById('chartDesignHeatLossPerAreaAvg'); loadingState(box6);
+    fetchAvgByYear('design_heat_loss_per_area', filters).then(function (rows) {
+      drawAvgByYearBars(box6, rows, { key: 'avg', valueFmt: fmt1, unit: 'W/m²', label: 'Avg design heat loss per floor area by year' });
+    });
+    var box7 = document.getElementById('chartDesignCoolLoadPerAreaAvg'); loadingState(box7);
+    fetchAvgByYear('design_cool_load_per_area', filters).then(function (rows) {
+      drawAvgByYearBars(box7, rows, { key: 'avg', valueFmt: fmt1, unit: 'W/m²', label: 'Avg design heat gain per floor area by year' });
     });
   }
 
@@ -620,14 +721,30 @@
 
   function renderEmissions() {
     var filters = currentFilters();
+    // GHGs/GHG intensity are split into all-electric vs. has-gas homes
+    // (matching the BC-only dashboard's own Emissions tab) rather than
+    // pooled into one line - GHGs are strongly bimodal between the two
+    // groups, so a single pooled average is misleading. The KPI tile still
+    // shows the overall pooled average (one headline number, not a split).
     fetchAvgByYear('ghg_kg', applyCustomFactors(filters, 'ghg_kg')).then(function (rows) {
       var last = rows[rows.length - 1];
       document.getElementById('kpiGhg').textContent = last ? fmt0(last.avg) : '—';
-      drawAvgByYearBars(document.getElementById('chartGhgAvg'), rows, { key: 'avg', valueFmt: fmt0, unit: 'kg CO2e/yr', label: 'Avg GHGs by year' });
+    });
+    loadingState(document.getElementById('chartGhgAvg'));
+    fetchFuelSplitByYear('ghg_kg', applyCustomFactors(filters, 'ghg_kg')).then(function (rows) {
+      var series = [
+        { key: 'electric', nKey: 'electricN', label: 'All-electric', color: FUEL_SPLIT_COLORS.electric },
+        { key: 'gas', nKey: 'gasN', label: 'Has gas', color: FUEL_SPLIT_COLORS.gas }
+      ];
+      drawFuelSplitByYearBars(document.getElementById('chartGhgAvg'), rows, { valueFmt: fmt0, unit: 'kg CO2e/yr', series: series, label: 'Avg GHGs by year - all-electric vs. has gas' });
     });
     loadingState(document.getElementById('chartGhgIntensityAvg'));
-    fetchAvgByYear('calculated_ghgi', applyCustomFactors(filters, 'calculated_ghgi')).then(function (rows) {
-      drawAvgByYearBars(document.getElementById('chartGhgIntensityAvg'), rows, { key: 'avg', valueFmt: fmt1, unit: 'kg CO2e/m²/yr', label: 'Avg GHG intensity by year' });
+    fetchFuelSplitByYear('calculated_ghgi', applyCustomFactors(filters, 'calculated_ghgi')).then(function (rows) {
+      var series = [
+        { key: 'electric', nKey: 'electricN', label: 'All-electric', color: FUEL_SPLIT_COLORS.electric },
+        { key: 'gas', nKey: 'gasN', label: 'Has gas', color: FUEL_SPLIT_COLORS.gas }
+      ];
+      drawFuelSplitByYearBars(document.getElementById('chartGhgIntensityAvg'), rows, { valueFmt: fmt1, unit: 'kg CO2e/m²/yr', series: series, label: 'Avg GHG intensity by year - all-electric vs. has gas' });
     });
     loadingState(document.getElementById('chartElStep'));
     fetchCategoryByYear('el_achieved', filters).then(function (b) {

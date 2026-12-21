@@ -111,9 +111,14 @@
     <div class="chart-card wide"><h3>Avg. heated floor area, by year (m²)</h3><div class="chart-box" id="chartFloorAreaAvg"></div></div>
   </div>
   <div class="chart-row">
-    <div class="chart-card"><h3>Avg. design heat loss, by year</h3><div class="chart-box" id="chartDesignHeatLossAvg"></div></div>
-    <div class="chart-card"><h3>Avg. design heat gain, by year</h3><div class="chart-box" id="chartDesignCoolLoadAvg"></div></div>
+    <div class="chart-card"><h3>Avg. design heat loss, by year (kW)</h3><div class="chart-box" id="chartDesignHeatLossAvg"></div></div>
+    <div class="chart-card"><h3>Avg. design heat gain, by year (kW)</h3><div class="chart-box" id="chartDesignCoolLoadAvg"></div></div>
   </div>
+  <div class="chart-row">
+    <div class="chart-card"><h3>Avg. design heat loss per floor area, by year</h3><div class="chart-box" id="chartDesignHeatLossPerAreaAvg"></div></div>
+    <div class="chart-card"><h3>Avg. design heat gain per floor area, by year</h3><div class="chart-box" id="chartDesignCoolLoadPerAreaAvg"></div></div>
+  </div>
+  <p class="chart-row-note">Design heat loss and design heat gain are calculated by HOT2000 and are not CSA F280-compliant. The per-floor-area charts divide by heated floor area (or floor area where heated floor area isn't recorded).</p>
 </section>
 
 <section id="tab-airtightness" class="tab-panel" data-panel="airtightness" hidden>
@@ -178,11 +183,11 @@
     <div class="kpi-card"><span class="kpi-label">Avg. GHGs, current filters</span><span class="kpi-value" id="kpiGhg">—</span><span class="kpi-unit">kg CO2e/yr</span></div>
   </div>
   <div class="chart-row">
-    <div class="chart-card"><h3>Avg. GHGs, by year</h3><div class="chart-box" id="chartGhgAvg"></div></div>
+    <div class="chart-card"><h3>Avg. GHGs, by year</h3><div class="chart-box" id="chartGhgAvg"></div><p class="chart-note">Split into all-electric vs. has-gas homes - pooling them into one line (as a single stat across all homes would) is misleading, since GHGs are strongly bimodal between the two groups.</p></div>
     <div class="chart-card"><h3>Emissions Level achieved, by year</h3><div class="chart-box" id="chartElStep"></div><p class="chart-note">% of homes in that year at each Emissions Level (EL).</p></div>
   </div>
   <div class="chart-row">
-    <div class="chart-card wide"><h3>Avg. GHG intensity, by year</h3><div class="chart-box" id="chartGhgIntensityAvg"></div><p class="chart-note">GHGs per unit heated floor area (falls back to floor area where heated floor area isn't recorded). Responds to the emissions factors above.</p></div>
+    <div class="chart-card wide"><h3>Avg. GHG intensity, by year</h3><div class="chart-box" id="chartGhgIntensityAvg"></div><p class="chart-note">GHGs per unit heated floor area (falls back to floor area where heated floor area isn't recorded). Responds to the emissions factors above. Split into all-electric vs. has-gas homes for the same reason as GHGs above.</p></div>
   </div>
   <div class="chart-row">
     <div class="chart-card wide"><h3>Fossil fuel burning system, by year</h3><div class="chart-box" id="chartFossilFuel"></div><p class="chart-note">Has a natural gas, propane or oil furnace, water heater, or supplementary heating/fireplace.</p></div>

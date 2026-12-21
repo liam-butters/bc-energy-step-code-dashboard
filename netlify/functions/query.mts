@@ -108,6 +108,20 @@ const DHW_TANK_TYPES_SQL =
 const DHW_TANKLESS_TYPES_SQL = "'instantaneous (condensing)','instantaneous','instantaneous (pilot)'";
 const DHW_GAS_FUELS_SQL = "'natural gas','propane'";
 const GROUP_BY_EXPR: Record<string, string> = {
+  // NRCan's raw PDHWFUEL casing is inconsistent across years - both
+  // "Natural Gas"/"Natural gas" and "Mixed Wood"/"Mixed wood" appear as
+  // distinct literal strings (confirmed: 134,150 vs 1,009,209 rows, and 99
+  // vs 17, respectively), so grouping on the raw column split each of those
+  // into two separate chart segments/legend entries instead of one -
+  // visibly wrong, and (combined with the year-range bug fixed above)
+  // exactly what made the water heating fuel chart look like noise rather
+  // than a handful of clean categories. Every other PDHWFUEL value already
+  // has one consistent casing. dhw_type_group/dhw_secondary_combo below are
+  // unaffected - they already compare via LOWER().
+  PDHWFUEL: `(CASE
+    WHEN LOWER("PDHWFUEL") = 'natural gas' THEN 'Natural Gas'
+    WHEN LOWER("PDHWFUEL") = 'mixed wood' THEN 'Mixed Wood'
+    ELSE "PDHWFUEL" END)`,
   dhw_type_group: `(CASE
     WHEN LOWER("PDHWFUEL") = 'electricity' AND LOWER("PDHWTYPE") IN (${DHW_TANK_TYPES_SQL}) THEN 'Electric - Tank'
     WHEN LOWER("PDHWFUEL") = 'electricity' AND LOWER("PDHWTYPE") IN (${DHW_TANKLESS_TYPES_SQL}) THEN 'Electric - Tankless'
@@ -195,6 +209,22 @@ function buildCustomGhgExpr(params: URLSearchParams, perArea: boolean) {
   }
   return { expr, args };
 }
+
+// Divides a raw column by heated floor area (falling back to FLOORAREA
+// where heated floor area isn't recorded) - the same fallback
+// buildCustomGhgExpr's perArea branch uses for GHG intensity. No
+// precomputed column holds this for EGHDESHTLOSS/ERSDesCoolLoss (unlike
+// calculated_ghgi for GHGs), so design_heat_loss_per_area/
+// design_cool_load_per_area are computed here at query time instead -
+// matching the BC-only dashboard's own per-floor-area design heat
+// loss/gain charts and column names.
+function perAreaExpr(column: string): string {
+  return `("${column}" / NULLIF(COALESCE(NULLIF("HEATEDFLOORAREA", 0), NULLIF("FLOORAREA", 0)), 0))`;
+}
+const PER_AREA_METRICS: Record<string, string> = {
+  design_heat_loss_per_area: "EGHDESHTLOSS",
+  design_cool_load_per_area: "ERSDesCoolLoss",
+};
 
 // mode=aggregate fast path. national_homes is 2.4M rows x 222 columns;
 // AVG/MIN/MAX over any column not covered by a covering index forces
@@ -352,13 +382,37 @@ async function tryFastAggregate(
   // follows is a *filtered* year-basis query per value, which isn't
   // covered here and falls back to the slow path).
   if (groupBy && CATEGORY_DIMS.has(groupBy) && metric === "HEATEDFLOORAREA") {
-    if (yearRestricted || elig.categoryFilter) return null;
+    if (elig.categoryFilter) return null;
+    if (!yearRestricted) {
+      const result = await client.execute({
+        sql:
+          "SELECT dimension_value AS group_value, n, avg_heatedfloorarea AS avg_value, " +
+          "min_heatedfloorarea AS min_value, max_heatedfloorarea AS max_value " +
+          "FROM agg_by_category WHERE dimension_name = ? AND province = ? AND eval_type = ? ORDER BY group_value",
+        args: [groupBy, provinceKey, evalTypeKey],
+      });
+      return result.rows;
+    }
+    // A restricted year range (the common case now that DATA_MIN_YEAR/
+    // DATA_MAX_YEAR reflect each column's true extreme rather than app.js's
+    // default - see the comment above those constants) has no equivalent in
+    // agg_by_category, which carries no year dimension at all. But
+    // agg_by_year_category - already keyed by (year_basis, group_value=year,
+    // dimension_name, dimension_value, province, eval_type) for the
+    // per-category-value calls below - covers it too: summing n over the
+    // selected year range per dimension_value is exactly this discovery
+    // call's own count (avg/min/max are irrelevant here regardless - see
+    // fetchCategoryByYear in app.js, only `n` is ever read for this call
+    // shape). Keeps the common default-filters case on the fast path
+    // instead of falling through to a direct scan of national_homes for
+    // what is, site-wide, the single most frequently issued query shape.
+    const { clause, args: yearArgs } = yearRangeClause(elig);
     const result = await client.execute({
       sql:
-        "SELECT dimension_value AS group_value, n, avg_heatedfloorarea AS avg_value, " +
-        "min_heatedfloorarea AS min_value, max_heatedfloorarea AS max_value " +
-        "FROM agg_by_category WHERE dimension_name = ? AND province = ? AND eval_type = ? ORDER BY group_value",
-      args: [groupBy, provinceKey, evalTypeKey],
+        "SELECT dimension_value AS group_value, SUM(n) AS n, NULL AS avg_value, NULL AS min_value, NULL AS max_value " +
+        `FROM agg_by_year_category WHERE dimension_name = ? AND province = ? AND eval_type = ? AND year_basis = ?${clause} ` +
+        "GROUP BY dimension_value ORDER BY group_value",
+      args: [groupBy, provinceKey, evalTypeKey, elig.yearBasis, ...yearArgs],
     });
     return result.rows;
   }
@@ -489,20 +543,45 @@ function buildWhere(params: URLSearchParams) {
   return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", args };
 }
 
-// The dashboard's actual data spans 2016-2025. app.js's currentFilters()
-// unconditionally sends year_min/year_max on *every* request (its own
-// "full range" default is 2016/2026 - see MIN_YEAR/MAX_YEAR in
-// netlify-public/app.js), so treating any year_min/year_max as "a filter
-// is active" would send every real request to the slow path, including
-// the unfiltered default view this whole fast path exists for. Only a
-// year_min/year_max that actually narrows below the full data range counts
-// as restrictive. These bounds are reused unchanged for both year bases -
-// they describe app.js's own slider default, not either column's true
-// min/max in the data (year_built/year_entry both have some homes outside
-// 2016-2025; narrowing INTO that wider true range still counts as
-// restrictive and correctly falls through to the slow path).
-const DATA_MIN_YEAR = 2016;
-const DATA_MAX_YEAR = 2025;
+// app.js's currentFilters() unconditionally sends year_min/year_max on
+// *every* request (its own "full range" default is 2016/2026 - see
+// MIN_YEAR/MAX_YEAR in netlify-public/app.js), so treating ANY
+// year_min/year_max as "a filter is active" would send every real request
+// to the slow path, including the unfiltered default view this whole fast
+// path exists for - only a year_min/year_max that actually narrows the
+// range should count as restrictive and get passed through to
+// yearRangeClause.
+//
+// These bounds must be each year basis column's own true outer extreme,
+// NOT app.js's 2016/2026 default - a previous version of this code used
+// 2016/2025 here (app.js's own slider bounds at the time), on the mistaken
+// assumption that the data itself didn't extend outside that range. It
+// does, for BOTH bases: year_built (YEARBUILT) is a home's *construction*
+// year, unrelated to when it was evaluated - existing-home (D/E)
+// evaluations routinely cover housing stock built decades or over a
+// century before NRCan's own program existed (confirmed in the real data:
+// values as far back as 1841). year_entry (ENTRYDATE's year) is less
+// extreme but still has stray pre-2016 values (confirmed: entries as far
+// back as 1991). With the old bounds, app.js's own default (year_min=2016,
+// year_max=2026) was wrongly classified as "not restrictive" (2016 isn't >
+// 2016; 2026 isn't < 2025), so yearRangeClause was skipped entirely and
+// every "by year" fast-path query - which is to say nearly every chart on
+// the site, since this is the default, most-loaded view - returned every
+// distinct year on record instead of just 2016-2026, visibly breaking any
+// chart with many bars/segments (a 100%-stacked chart renders 260+
+// slivers instead of ~11 bars, reading as a single solid blob). Using each
+// column's own true, data-driven extreme here instead of app.js's default
+// means that default is always "restrictive" relative to it, so
+// yearRangeClause is always applied, even in the common default case -
+// narrowing the fast path's summary-table read to the intended range
+// without giving up the fast path itself. A generously wide fixed bound
+// (rather than a precise per-basis one) is deliberate: there's no
+// correctness cost to using a wider true range than strictly necessary,
+// only a vanishingly small one to "restrictive" classification overhead,
+// so one constant pair safely covers both bases without needing to track
+// each one's exact empirical extreme as more data is added.
+const DATA_MIN_YEAR = 1600;
+const DATA_MAX_YEAR = 2100;
 
 interface FastPathEligibility {
   eligible: boolean; // false => always fall through to the direct query
@@ -654,6 +733,8 @@ export default async (req: Request) => {
         const built = buildCustomGhgExpr(params, metric === "ghgi_custom");
         metricExpr = built.expr;
         metricArgs = built.args;
+      } else if (PER_AREA_METRICS[metric]) {
+        metricExpr = perAreaExpr(PER_AREA_METRICS[metric]);
       } else if (ALLOWED_METRICS.has(metric)) {
         metricExpr = `"${metric}"`;
       } else {
