@@ -94,7 +94,7 @@
     // the reference house (negative improvement), which otherwise drag the
     // average down and obscure how often the %-improvement compliance
     // pathway is actually usable at all.
-    excludeNegativeMeuiImp: false, excludeNegativeTediImp: false,
+    excludeNegativeMeuiImp: true, excludeNegativeTediImp: true,
     ef: { elec: null, gas: null, propane: null, oil: null } // null = use the default for that fuel
   };
 
@@ -1236,7 +1236,7 @@
         regionalDistrict: '', city: '',
         yearBasis: 'year_built', yearFrom: MIN_YEAR, yearTo: MAX_YEAR,
         stat: 'mean', collapseYears: false,
-        excludeNegativeMeuiImp: false, excludeNegativeTediImp: false,
+        excludeNegativeMeuiImp: true, excludeNegativeTediImp: true,
       });
       document.getElementById('provinceFilter').value = 'BC';
       document.getElementById('evalTypeFilter').value = '';
@@ -1251,8 +1251,8 @@
       document.getElementById('yearToFilter').value = String(MAX_YEAR);
       document.getElementById('statFilter').value = 'mean';
       document.getElementById('collapseYearsFilter').checked = false;
-      document.getElementById('meuiImpExcludeNegative').checked = false;
-      document.getElementById('tediImpExcludeNegative').checked = false;
+      document.getElementById('meuiImpExcludeNegative').checked = true;
+      document.getElementById('tediImpExcludeNegative').checked = true;
       populateRegionalDistrictFilter();
       populateCityFilter();
       onFiltersChanged(); refreshScopePills();
