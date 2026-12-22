@@ -1091,6 +1091,46 @@
     });
   }
 
+  // Puts the topN most-common values (by row count) first, then every other
+  // value alphabetically - same ranked-then-alphabetical split as the old
+  // BC-only dashboard's buildRankedOptions/city dropdown (index.html), so a
+  // long city or regional-district list surfaces what's actually common
+  // (Vancouver, Metro Vancouver) instead of forcing a scroll through an
+  // alphabetical list to find it.
+  function buildRankedOptions(rows, topN) {
+    var entries = (rows || []).filter(function (r) { return r.group_value; })
+      .map(function (r) { return { key: r.group_value, n: r.n }; });
+    var byCount = entries.slice().sort(function (a, b) { return b.n - a.n; });
+    var top = byCount.slice(0, topN);
+    var topKeys = {}; top.forEach(function (e) { topKeys[e.key] = true; });
+    var rest = entries.filter(function (e) { return !topKeys[e.key]; })
+      .sort(function (a, b) { return a.key.localeCompare(b.key); });
+    return { top: top, rest: rest };
+  }
+
+  // Like populateSelect, but renders a buildRankedOptions() result as two
+  // <optgroup>s instead of one flat list - a plain <option> list has no
+  // equivalent of the old dashboard's "top 10, then a divider" checkbox
+  // rendering, but optgroup gives the same visual split in a native <select>.
+  function populateRankedSelect(el, ranked, allLabel, selected) {
+    el.innerHTML = '';
+    var allOpt = document.createElement('option'); allOpt.value = ''; allOpt.textContent = allLabel;
+    if (selected === '') allOpt.selected = true;
+    el.appendChild(allOpt);
+    function addGroup(label, entries) {
+      if (!entries.length) return;
+      var group = document.createElement('optgroup'); group.label = label;
+      entries.forEach(function (e) {
+        var o = document.createElement('option'); o.value = e.key; o.textContent = e.key + ' (' + fmt0(e.n) + ')';
+        if (e.key === selected) o.selected = true;
+        group.appendChild(o);
+      });
+      el.appendChild(group);
+    }
+    addGroup('Most common', ranked.top);
+    addGroup('All others', ranked.rest);
+  }
+
   // Regional districts are a BC-only administrative geography (see
   // regions.py) - the column is NULL everywhere else, so the dropdown is
   // hidden outside BC rather than just showing "All regional districts"
@@ -1105,11 +1145,7 @@
     }
     label.hidden = false;
     return apiGet({ mode: 'aggregate', group_by: 'regional_district', metric: 'HEATEDFLOORAREA', province: 'BC' }).then(function (rows) {
-      var options = [['', 'All regional districts']];
-      (rows || []).forEach(function (r) {
-        if (r.group_value) options.push([r.group_value, r.group_value + ' (' + fmt0(r.n) + ')']);
-      });
-      populateSelect(sel, options, state.regionalDistrict);
+      populateRankedSelect(sel, buildRankedOptions(rows, 10), 'All regional districts', state.regionalDistrict);
     });
   }
 
@@ -1122,11 +1158,7 @@
     if (state.province) params.province = state.province;
     if (state.province === 'BC' && state.regionalDistrict) params.regional_district = state.regionalDistrict;
     return apiGet(params).then(function (rows) {
-      var options = [['', 'All municipalities']];
-      (rows || []).forEach(function (r) {
-        if (r.group_value) options.push([r.group_value, r.group_value + ' (' + fmt0(r.n) + ')']);
-      });
-      populateSelect(sel, options, state.city);
+      populateRankedSelect(sel, buildRankedOptions(rows, 10), 'All municipalities', state.city);
     });
   }
 
