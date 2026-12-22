@@ -1351,7 +1351,19 @@
         btn.classList.add('active');
         var tab = btn.getAttribute('data-tab');
         document.querySelectorAll('.tab-panel').forEach(function (p) { p.hidden = (p.getAttribute('data-panel') !== tab); });
-        renderActiveTab();
+        // Force, not a plain renderActiveTab(): a filter change clears
+        // renderedTabs for every tab, but only actually re-renders the one
+        // tab that was active at that moment (the others just go stale,
+        // still marked unrendered). If this tab's own re-render had already
+        // kicked off before the user tabbed away from it and only resolved
+        // once it was hidden again, drawStackedBars100/etc. read
+        // el.clientWidth as 0 and fell back to their default width - same
+        // failure mode the resize listener below works around, just
+        // triggered by a tab switch instead of a window resize. Forcing a
+        // fresh render here (now that the panel is visible again) is cheap:
+        // apiGet()'s cache (cleared only on an actual filter change, not
+        // here) answers instantly unless the data genuinely changed.
+        renderActiveTab(true);
       });
     });
   }

@@ -220,7 +220,7 @@ header.masthead p.subtitle {
   border-radius: 6px; opacity: 0; transition: opacity 0.1s; white-space: nowrap; z-index: 5;
 }
 
-.chart-legend { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 10px 0 0 0; font-size: 0.72rem; color: var(--ink-secondary); }
+.chart-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 16px; margin: 10px 0 0 0; font-size: 0.72rem; color: var(--ink-secondary); }
 .chart-legend .legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .chart-legend .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 
