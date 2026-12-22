@@ -350,6 +350,106 @@ def effective_floor_area(heated_floor_area, floor_area):
     return None
 
 
+# --- Post-processing outlier filtering (applied once, after every row's
+# fields above have been computed and written) -----------------------------
+#
+# Three layers, run in this order by clear_outliers() near the bottom of
+# main(). Each one nulls the offending value in place (same precedent as the
+# NLA==0 cleanup below and the calculated_tedi==0 sentinel above) rather than
+# excluding the whole row - every metric here already tolerates nulls (an
+# AVG/MIN/MAX/median simply skips them, same as any other partially-missing
+# field), and `n` in every dashboard chart already means "homes matching the
+# filters," not "homes contributing to this particular metric's average."
+#
+# 1. Hard physical-impossibility rules: a value a real home cannot have,
+#    regardless of how common it is. Design heat loss/gain can never be
+#    negative - EGHDESHTLOSS had 0 such rows and ERSDesCoolLoss had 55 as of
+#    the 2026-12-22 outlier review, but both are checked every rebuild.
+# 2. Hard sanity bounds for the two %-improvement metrics specifically -
+#    their distributions are too skewed (almost entirely negative - see
+#    METHODOLOGY.md) for a symmetric IQR fence to behave sensibly, so these
+#    use a fixed, generous range instead of Tukey's rule.
+# 3. Tukey's rule (IQR fences) for every other metric used as a dashboard
+#    average: Q1/Q3 computed fresh from this rebuild's own data (not a
+#    hardcoded constant, since the dataset grows at each refresh), fences at
+#    k=3 ("far out" - the conventional "probable data error" threshold,
+#    deliberately not the textbook k=1.5 "mild outlier" fence, which would
+#    flag up to ~14% of some metrics' rows and trim real-world tail
+#    (very efficient or very old/leaky homes), not just errors).
+HARD_NONNEGATIVE_COLUMNS = ['EGHDESHTLOSS', 'ERSDesCoolLoss']
+
+# Percentage-improvement units: calculated_meui_pct_improvement is a literal
+# percentage (35.5 meaning 35.5%); calculated_tedi_pct_imp is the 0-1
+# fraction convention used everywhere else in this file (see its own comment
+# above) - -3.0/1.0 here is the same -300%/+100% range in that convention.
+HARD_SANITY_BOUNDS = {
+    'calculated_meui_pct_improvement': (-300.0, 100.0),
+    'calculated_tedi_pct_imp': (-3.0, 1.0),
+}
+
+# Tukey-fenced metrics - every ALLOWED_METRICS column in query.mts that's a
+# plain per-home average/min/max (not a BC Step Code regulatory calculation,
+# and not HEATEDFLOORAREA/FLOORAREA, which effective_floor_area already
+# handles without touching the raw columns).
+TUKEY_FILTER_COLUMNS = [
+    'calculated_meui', 'calculated_tedi', 'calculated_ghgi', 'ghg_kg',
+    'rounded_ach', 'calculated_nlr', 'NLA', 'EGHDESHTLOSS', 'ERSDesCoolLoss',
+]
+TUKEY_K = 3.0
+
+
+def _percentile(sorted_values, pct):
+    """Linear-interpolation percentile (same convention as numpy's default
+    'linear' method, used to cross-check this during development) over an
+    already-sorted list of floats."""
+    n = len(sorted_values)
+    if n == 0:
+        return None
+    if n == 1:
+        return sorted_values[0]
+    k = (n - 1) * (pct / 100.0)
+    f = int(k)
+    c = min(f + 1, n - 1)
+    if f == c:
+        return sorted_values[f]
+    return sorted_values[f] + (sorted_values[c] - sorted_values[f]) * (k - f)
+
+
+def clear_outliers(conn):
+    """Nulls out, in place, every value caught by the three layers described
+    above. Must run after every per-row field above (including
+    effective_floor_area and the NLA==0 cleanup) has already been written -
+    Tukey's rule needs each column's FINAL values, not the raw inputs."""
+    cur = conn.cursor()
+
+    for col in HARD_NONNEGATIVE_COLUMNS:
+        n_cleared = cur.execute(f'UPDATE national_homes SET "{col}" = NULL WHERE "{col}" < 0').rowcount
+        print(f'  {col}: cleared {n_cleared} negative (physically impossible) values')
+
+    for col, (lo, hi) in HARD_SANITY_BOUNDS.items():
+        n_cleared = cur.execute(
+            f'UPDATE national_homes SET "{col}" = NULL WHERE "{col}" < ? OR "{col}" > ?', (lo, hi)
+        ).rowcount
+        print(f'  {col}: cleared {n_cleared} values outside the [{lo}, {hi}] sanity bound')
+
+    for col in TUKEY_FILTER_COLUMNS:
+        values = sorted(v for (v,) in cur.execute(f'SELECT "{col}" FROM national_homes WHERE "{col}" IS NOT NULL'))
+        if len(values) < 4:
+            continue
+        q1 = _percentile(values, 25)
+        q3 = _percentile(values, 75)
+        iqr = q3 - q1
+        lo, hi = q1 - TUKEY_K * iqr, q3 + TUKEY_K * iqr
+        n_cleared = cur.execute(
+            f'UPDATE national_homes SET "{col}" = NULL WHERE "{col}" < ? OR "{col}" > ?', (lo, hi)
+        ).rowcount
+        pct = 100 * n_cleared / len(values)
+        print(f'  {col}: Q1={q1:.3f} Q3={q3:.3f} IQR={iqr:.3f} fence=[{lo:.3f}, {hi:.3f}] '
+              f'-> cleared {n_cleared} ({pct:.2f}%) outliers')
+
+    conn.commit()
+
+
 def compute_fields(r, hdd, climate_zone, meui_helper):
     """r is a dict of raw column values for one home. Mirrors Section1.m exactly."""
     out = {}
@@ -928,6 +1028,9 @@ def main():
     # needs cleaning up here too, not just in the derived columns above.
     nla_cleared = cur.execute('UPDATE national_homes SET NLA = NULL WHERE NLA = 0').rowcount
     conn.commit()
+
+    print('Clearing outliers (hard physical-impossibility rules, sanity bounds, Tukey IQR fences)...')
+    clear_outliers(conn)
     conn.close()
 
     print(f'Done: {n} rows updated with {len(NEW_COLUMNS)} new columns.')

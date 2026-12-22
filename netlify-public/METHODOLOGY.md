@@ -194,6 +194,41 @@ table, and GHGs-per-floor-area against a second threshold table. This is a
 BC Step Code compliance metric, so it always uses `ghgs_stepcode` (BC's fixed
 emission factors), never `ghgs_nrcan` or a custom emissions factor override.
 
+## Outlier filtering
+
+Beyond `effective_floor_area` (above), a small set of per-home dashboard
+averages goes through three layers of outlier filtering in
+`add_stepcode_columns.py`'s `clear_outliers()`, run once per rebuild after
+every other column has its final value. Every layer **nulls the offending
+value in place** rather than dropping the row — exactly like the
+`calculated_tedi == 0` and `NLA == 0` sentinel cleanups elsewhere in this
+file — so it disappears from that metric's own average/min/max without
+affecting the home's other, unrelated metrics, and without changing what `n`
+("homes matching the filters") means on any chart.
+
+1. **Hard physical-impossibility rules** — a value no real home can have,
+   checked every rebuild regardless of how common it is: design heat loss
+   (`EGHDESHTLOSS`) and design cooling load (`ERSDesCoolLoss`) can never be
+   negative.
+2. **Hard sanity bounds** for the two %-improvement metrics specifically —
+   `calculated_meui_pct_improvement` outside **-300% to +100%**,
+   `calculated_tedi_pct_imp` (stored as a 0–1 fraction) outside **-3.0 to
+   1.0**. These two use a fixed range instead of Tukey's rule (next) because
+   their distributions are heavily skewed — the large majority of
+   `calculated_tedi_pct_imp` values are negative — which a symmetric IQR
+   fence isn't designed for and would flag high-performing homes as
+   "outliers" simply for being positive.
+3. **Tukey's rule (IQR fences)** for every other per-home average exposed as
+   a dashboard metric: `calculated_meui`, `calculated_tedi`,
+   `calculated_ghgi`, `ghg_kg`, `rounded_ach`, `calculated_nlr`, `NLA`,
+   `EGHDESHTLOSS`, `ERSDesCoolLoss`. Q1/Q3/IQR are computed fresh from each
+   rebuild's own data (never a hardcoded constant, since the dataset grows
+   at every refresh); the fence is **Q1 − 3×IQR to Q3 + 3×IQR** — the
+   conventional "far out"/probable-data-error threshold, deliberately not
+   the textbook "mild outlier" 1.5×IQR fence, which on this dataset would
+   flag up to ~14% of some metrics' rows (trimming the real-world tail —
+   very efficient or very old/leaky homes — rather than just data errors).
+
 ## Climate zone & HDD matching
 
 Every home needs a climate zone (used by the MEUI/TEDI step lookups above),
