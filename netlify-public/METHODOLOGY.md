@@ -25,10 +25,10 @@ loss/gain per area) and the "Heated Floor Area" chart itself use a single
 derived column, `effective_floor_area`, instead of reading `HEATEDFLOORAREA`
 directly:
 
-- `HEATEDFLOORAREA` when it is **≥ 10 m²**
+- `HEATEDFLOORAREA` when it is **≥ 10 m²** AND — when `FLOORAREA` is also
+  known — its ratio to `FLOORAREA` is between **0.2 and 5.0**
 - otherwise `FLOORAREA`
-- `null` if neither is ≥ 10 m² (not observed in any row as of the most
-  recent rebuild)
+- `null` if neither is usable
 
 **Why 10 m²:** no real home is smaller than that, so a `HEATEDFLOORAREA`
 below it is a missing/blank-field sentinel, not real data. As of the
@@ -41,6 +41,18 @@ secondary-suite sizes — 10 m² sits in the gap between "obviously not a home"
 and "plausible tiny dwelling." Every one of the 309,784 affected rows has a
 usable `FLOORAREA` ≥ 10 m², so the fallback always succeeds against this
 dataset.
+
+**Why a 0.2–5.0 ratio:** `HEATEDFLOORAREA` should almost always be close to
+`FLOORAREA` (median ratio ~0.99 nationwide) — heated space is a subset of
+total floor space, give or take an unheated garage/basement, or a
+multi-storey home's heated area summing to a few times its footprint. The
+ratio's histogram decays smoothly out to ~4× (plausible for a tall
+multi-storey home), then jumps back up in a distinct bump at 5–10×+ —
+consistent with a sqft-entered-as-m² unit mistake (ratio ≈ 10.76), e.g.
+EVALUATIONSID 1447946: `HEATEDFLOORAREA` 4600 m² vs `FLOORAREA` 572 m², an
+8.04× ratio nothing in a real home explains. 0.2–5.0 sits in the gap between
+the real population and that error cluster. As of the 2026-12-22 review,
+2,641 rows (0.12% of rows with both fields present) fell outside it.
 
 Before this fix, several charts read `HEATEDFLOORAREA` (or a per-query
 `COALESCE(NULLIF(HEATEDFLOORAREA,0), NULLIF(FLOORAREA,0))` expression that
@@ -197,37 +209,51 @@ emission factors), never `ghgs_nrcan` or a custom emissions factor override.
 ## Outlier filtering
 
 Beyond `effective_floor_area` (above), a small set of per-home dashboard
-averages goes through three layers of outlier filtering in
+averages goes through two layers of **permanent** outlier filtering in
 `add_stepcode_columns.py`'s `clear_outliers()`, run once per rebuild after
-every other column has its final value. Every layer **nulls the offending
-value in place** rather than dropping the row — exactly like the
-`calculated_tedi == 0` and `NLA == 0` sentinel cleanups elsewhere in this
-file — so it disappears from that metric's own average/min/max without
+every other column has its final value, plus an optional **live** third
+layer the viewer controls from the dashboard itself. Every layer **nulls or
+excludes the offending value** rather than dropping the whole row — exactly
+like the `calculated_tedi == 0` and `NLA == 0` sentinel cleanups elsewhere in
+this file — so it disappears from that metric's own average/min/max without
 affecting the home's other, unrelated metrics, and without changing what `n`
 ("homes matching the filters") means on any chart.
 
 1. **Hard physical-impossibility rules** — a value no real home can have,
-   checked every rebuild regardless of how common it is: design heat loss
-   (`EGHDESHTLOSS`) and design cooling load (`ERSDesCoolLoss`) can never be
-   negative.
+   checked every rebuild regardless of how common it is, and nulled in
+   place: design heat loss (`EGHDESHTLOSS`) and design cooling load
+   (`ERSDesCoolLoss`) can never be negative, and neither can
+   `calculated_meui` (energy consumption over a positive floor area).
 2. **Hard sanity bounds** for the two %-improvement metrics specifically —
    `calculated_meui_pct_improvement` outside **-300% to +100%**,
    `calculated_tedi_pct_imp` (stored as a 0–1 fraction) outside **-3.0 to
-   1.0**. These two use a fixed range instead of Tukey's rule (next) because
-   their distributions are heavily skewed — the large majority of
-   `calculated_tedi_pct_imp` values are negative — which a symmetric IQR
-   fence isn't designed for and would flag high-performing homes as
-   "outliers" simply for being positive.
-3. **Tukey's rule (IQR fences)** for every other per-home average exposed as
-   a dashboard metric: `calculated_meui`, `calculated_tedi`,
-   `calculated_ghgi`, `ghg_kg`, `rounded_ach`, `calculated_nlr`, `NLA`,
-   `EGHDESHTLOSS`, `ERSDesCoolLoss`. Q1/Q3/IQR are computed fresh from each
-   rebuild's own data (never a hardcoded constant, since the dataset grows
-   at every refresh); the fence is **Q1 − 3×IQR to Q3 + 3×IQR** — the
-   conventional "far out"/probable-data-error threshold, deliberately not
-   the textbook "mild outlier" 1.5×IQR fence, which on this dataset would
-   flag up to ~14% of some metrics' rows (trimming the real-world tail —
-   very efficient or very old/leaky homes — rather than just data errors).
+   1.0** — also nulled in place every rebuild. These two use a fixed range
+   instead of Tukey's rule (next) because their distributions are heavily
+   skewed — the large majority of `calculated_tedi_pct_imp` values are
+   negative — which a symmetric IQR fence isn't designed for and would flag
+   high-performing homes as "outliers" simply for being positive.
+3. **Live Tukey's-rule (IQR) filter** — the "Outlier filter" dropdown in the
+   dashboard's own filter bar (Off / Light / Aggressive). Unlike the two
+   layers above, this one runs **per request, in `query.mts`**, not once at
+   rebuild time, and is computed over **whatever the viewer's current
+   filters already narrow the data to** (province, eval type, building type,
+   year range, etc.) — not the whole country — so a narrowly filtered view's
+   own spread sets its own fence, not a nationwide one. It applies only to
+   `calculated_meui`, `calculated_tedi`, `calculated_ghgi`, `ghg_kg`,
+   `rounded_ach`, `calculated_nlr`, `NLA`, `EGHDESHTLOSS`, `ERSDesCoolLoss`,
+   the per-floor-area design heat loss/cooling load metrics, and the custom-
+   emissions-factor GHG metrics — the same kind of plain per-home average the
+   old permanent nationwide Tukey fence (removed in favour of this) used to
+   cover, minus the two %-improvement metrics (still only hard-bounded,
+   above) and `HEATEDFLOORAREA`/`FLOORAREA` (already handled by
+   `effective_floor_area`'s own ratio rule). "Light" fences at **Q1 −
+   3×IQR to Q3 + 3×IQR** (the conventional "far out"/probable-data-error
+   threshold); "Aggressive" tightens to the textbook "mild outlier" **Q1 −
+   1.5×IQR to Q3 + 1.5×IQR**, which trims more of the real-world tail (very
+   efficient or very old/leaky homes), not just likely errors — a
+   deliberate, viewer-chosen trade-off between seeing the data's full
+   complexity and a cleaner view, not a correctness fix. "Off" (the default)
+   shows every home the two permanent layers above didn't already remove.
 
 ## Climate zone & HDD matching
 

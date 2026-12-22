@@ -142,6 +142,7 @@
     f.year_basis = state.yearBasis;
     f.year_min = state.yearFrom;
     f.year_max = state.yearTo;
+    if (state.outlierFilter) f.outlier_filter = state.outlierFilter;
     return f;
   }
 
@@ -1223,6 +1224,12 @@
     document.getElementById('statFilter').addEventListener('change', function (e) { state.stat = e.target.value; onFiltersChanged(); });
     document.getElementById('collapseYearsFilter').checked = state.collapseYears;
     document.getElementById('collapseYearsFilter').addEventListener('change', function (e) { state.collapseYears = e.target.checked; onFiltersChanged(); });
+    document.getElementById('outlierFilter').value = state.outlierFilter;
+    document.getElementById('outlierFilter').addEventListener('change', function (e) {
+      state.outlierFilter = e.target.value;
+      document.getElementById('outlierFilterHint').hidden = !state.outlierFilter;
+      onFiltersChanged();
+    });
 
     // Chart-local toggles - re-render just their own tab, not the whole
     // cache (unlike the filter bar's controls above), since they don't
@@ -1235,7 +1242,7 @@
         province: 'BC', evalType: '', buildingType: '', climateZone: '', murb: '', stepAchieved: '',
         regionalDistrict: '', city: '',
         yearBasis: 'year_built', yearFrom: MIN_YEAR, yearTo: MAX_YEAR,
-        stat: 'mean', collapseYears: false,
+        stat: 'mean', collapseYears: false, outlierFilter: '',
         excludeNegativeMeuiImp: true, excludeNegativeTediImp: true,
       });
       document.getElementById('provinceFilter').value = 'BC';
@@ -1251,6 +1258,8 @@
       document.getElementById('yearToFilter').value = String(MAX_YEAR);
       document.getElementById('statFilter').value = 'mean';
       document.getElementById('collapseYearsFilter').checked = false;
+      document.getElementById('outlierFilter').value = '';
+      document.getElementById('outlierFilterHint').hidden = true;
       document.getElementById('meuiImpExcludeNegative').checked = true;
       document.getElementById('tediImpExcludeNegative').checked = true;
       populateRegionalDistrictFilter();

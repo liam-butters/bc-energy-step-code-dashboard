@@ -321,12 +321,30 @@ def _s(v):
 # net for a future rebuild where it might.
 EFFECTIVE_FLOOR_AREA_MIN = 10.0
 
+# HEATEDFLOORAREA should almost always be close to FLOORAREA (median ratio
+# ~0.99 nationwide) - heated space is a subset of total floor space, give or
+# take an unheated garage/basement, or a multi-storey home's heated area
+# summing to a few times its footprint. The ratio's histogram decays
+# smoothly out to ~4x (plausible for a tall multi-storey home) then jumps
+# back up in a distinct bump at 5-10x+, consistent with a sqft-entered-as-m2
+# unit mistake (ratio ~10.76) - e.g. EVALUATIONSID 1447946: HEATEDFLOORAREA
+# 4600 m2 vs FLOORAREA 572 m2, an 8.04x ratio nothing in a real home
+# explains. 0.2-5.0 sits in the gap between the real population and that
+# error cluster (checked against the current rebuild's own data each run,
+# same reasoning as the Tukey fences below, but as a fixed sanity range
+# since the "normal" side of this one has a hard physical floor at 0, not a
+# symmetric spread Tukey's rule would suit).
+EFFECTIVE_FLOOR_AREA_RATIO_MIN = 0.2
+EFFECTIVE_FLOOR_AREA_RATIO_MAX = 5.0
+
 
 def effective_floor_area(heated_floor_area, floor_area):
     """The single floor-area value every per-area calculation and the
     "Heated Floor Area" chart itself should use - HEATEDFLOORAREA when it's
-    at least EFFECTIVE_FLOOR_AREA_MIN, else FLOORAREA, else None. This
-    replaces several slightly different ad hoc "heated_floor_area if
+    at least EFFECTIVE_FLOOR_AREA_MIN AND, when FLOORAREA is also known, its
+    ratio to FLOORAREA is physically plausible (see
+    EFFECTIVE_FLOOR_AREA_RATIO_MIN/MAX above) - else FLOORAREA, else None.
+    This replaces several slightly different ad hoc "heated_floor_area if
     heated_floor_area else floor_area" truthy-check fallbacks that only
     caught the exact-0 case (see calculated_ghgi/calculated_tedi/
     calculated_meui below, and perAreaExpr/buildCustomGhgExpr in
@@ -343,7 +361,12 @@ def effective_floor_area(heated_floor_area, floor_area):
     from a dashboard chart's average: changing their fallback threshold
     would risk diverging from the official methodology they replicate.
     """
-    if heated_floor_area is not None and heated_floor_area >= EFFECTIVE_FLOOR_AREA_MIN:
+    heated_ok = heated_floor_area is not None and heated_floor_area >= EFFECTIVE_FLOOR_AREA_MIN
+    if heated_ok and floor_area is not None and floor_area > 0:
+        ratio = heated_floor_area / floor_area
+        if ratio < EFFECTIVE_FLOOR_AREA_RATIO_MIN or ratio > EFFECTIVE_FLOOR_AREA_RATIO_MAX:
+            heated_ok = False
+    if heated_ok:
         return heated_floor_area
     if floor_area is not None and floor_area >= EFFECTIVE_FLOOR_AREA_MIN:
         return floor_area
@@ -364,19 +387,27 @@ def effective_floor_area(heated_floor_area, floor_area):
 # 1. Hard physical-impossibility rules: a value a real home cannot have,
 #    regardless of how common it is. Design heat loss/gain can never be
 #    negative - EGHDESHTLOSS had 0 such rows and ERSDesCoolLoss had 55 as of
-#    the 2026-12-22 outlier review, but both are checked every rebuild.
+#    the 2026-12-22 outlier review. MEUI (mechanical energy use intensity)
+#    is energy consumption over a positive floor area, so it can't be
+#    negative either - 4,043 rows (0.17%) were, concentrated in QC - still
+#    Tukey-fenced afterward on the remaining positive values. All three are
+#    checked every rebuild, not just as of this count.
 # 2. Hard sanity bounds for the two %-improvement metrics specifically -
 #    their distributions are too skewed (almost entirely negative - see
 #    METHODOLOGY.md) for a symmetric IQR fence to behave sensibly, so these
 #    use a fixed, generous range instead of Tukey's rule.
-# 3. Tukey's rule (IQR fences) for every other metric used as a dashboard
-#    average: Q1/Q3 computed fresh from this rebuild's own data (not a
-#    hardcoded constant, since the dataset grows at each refresh), fences at
-#    k=3 ("far out" - the conventional "probable data error" threshold,
-#    deliberately not the textbook k=1.5 "mild outlier" fence, which would
-#    flag up to ~14% of some metrics' rows and trim real-world tail
-#    (very efficient or very old/leaky homes), not just errors).
-HARD_NONNEGATIVE_COLUMNS = ['EGHDESHTLOSS', 'ERSDesCoolLoss']
+#
+# A third layer - Tukey's rule (IQR fences) for every other metric used as a
+# dashboard average - USED to run here too, computed once nationwide at
+# rebuild time and baked permanently into these columns. It's been replaced
+# by a live, query-time version (query.mts, OUTLIER_ELIGIBLE_METRICS) that
+# computes Q1/Q3 fresh from whatever filters the viewer currently has
+# selected (e.g. province=BC & eval_type=N), not once for the whole country,
+# and lets them choose "light" (k=3, "far out") or "aggressive" (k=1.5,
+# "mild outlier") rather than always applying one fixed fence - see
+# METHODOLOGY.md's "Outlier filtering" section. Only the two layers below
+# (genuine physical impossibilities, not "outliers") still run here.
+HARD_NONNEGATIVE_COLUMNS = ['EGHDESHTLOSS', 'ERSDesCoolLoss', 'calculated_meui']
 
 # Percentage-improvement units: calculated_meui_pct_improvement is a literal
 # percentage (35.5 meaning 35.5%); calculated_tedi_pct_imp is the 0-1
@@ -387,39 +418,13 @@ HARD_SANITY_BOUNDS = {
     'calculated_tedi_pct_imp': (-3.0, 1.0),
 }
 
-# Tukey-fenced metrics - every ALLOWED_METRICS column in query.mts that's a
-# plain per-home average/min/max (not a BC Step Code regulatory calculation,
-# and not HEATEDFLOORAREA/FLOORAREA, which effective_floor_area already
-# handles without touching the raw columns).
-TUKEY_FILTER_COLUMNS = [
-    'calculated_meui', 'calculated_tedi', 'calculated_ghgi', 'ghg_kg',
-    'rounded_ach', 'calculated_nlr', 'NLA', 'EGHDESHTLOSS', 'ERSDesCoolLoss',
-]
-TUKEY_K = 3.0
-
-
-def _percentile(sorted_values, pct):
-    """Linear-interpolation percentile (same convention as numpy's default
-    'linear' method, used to cross-check this during development) over an
-    already-sorted list of floats."""
-    n = len(sorted_values)
-    if n == 0:
-        return None
-    if n == 1:
-        return sorted_values[0]
-    k = (n - 1) * (pct / 100.0)
-    f = int(k)
-    c = min(f + 1, n - 1)
-    if f == c:
-        return sorted_values[f]
-    return sorted_values[f] + (sorted_values[c] - sorted_values[f]) * (k - f)
-
 
 def clear_outliers(conn):
-    """Nulls out, in place, every value caught by the three layers described
-    above. Must run after every per-row field above (including
-    effective_floor_area and the NLA==0 cleanup) has already been written -
-    Tukey's rule needs each column's FINAL values, not the raw inputs."""
+    """Nulls out, in place, every value caught by the two hard-rule layers
+    described above (genuine physical impossibilities, not statistical
+    outliers - see the comment above HARD_NONNEGATIVE_COLUMNS). Must run
+    after every per-row field above (including effective_floor_area and the
+    NLA==0 cleanup) has already been written."""
     cur = conn.cursor()
 
     for col in HARD_NONNEGATIVE_COLUMNS:
@@ -431,21 +436,6 @@ def clear_outliers(conn):
             f'UPDATE national_homes SET "{col}" = NULL WHERE "{col}" < ? OR "{col}" > ?', (lo, hi)
         ).rowcount
         print(f'  {col}: cleared {n_cleared} values outside the [{lo}, {hi}] sanity bound')
-
-    for col in TUKEY_FILTER_COLUMNS:
-        values = sorted(v for (v,) in cur.execute(f'SELECT "{col}" FROM national_homes WHERE "{col}" IS NOT NULL'))
-        if len(values) < 4:
-            continue
-        q1 = _percentile(values, 25)
-        q3 = _percentile(values, 75)
-        iqr = q3 - q1
-        lo, hi = q1 - TUKEY_K * iqr, q3 + TUKEY_K * iqr
-        n_cleared = cur.execute(
-            f'UPDATE national_homes SET "{col}" = NULL WHERE "{col}" < ? OR "{col}" > ?', (lo, hi)
-        ).rowcount
-        pct = 100 * n_cleared / len(values)
-        print(f'  {col}: Q1={q1:.3f} Q3={q3:.3f} IQR={iqr:.3f} fence=[{lo:.3f}, {hi:.3f}] '
-              f'-> cleared {n_cleared} ({pct:.2f}%) outliers')
 
     conn.commit()
 

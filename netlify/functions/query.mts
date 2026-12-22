@@ -266,6 +266,75 @@ const PER_AREA_METRICS: Record<string, string> = {
   design_cool_load_per_area: "ERSDesCoolLoss",
 };
 
+// "Outlier filter" dropdown (app.js, global - applies to every chart's
+// metric at once, on top of whatever other filters are already active).
+// Replaces a permanent, nationwide-only Tukey fence that used to be baked
+// into these same columns once per rebuild (add_stepcode_columns.py) - this
+// version is computed fresh per request, over the CALLER'S OWN filtered
+// scope (e.g. province=BC & eval_type=N), not the whole country, per
+// Liam's request that it apply "on top of" whatever filters are already
+// selected. "light" keeps the old fixed fence's multiplier (3x IQR, "far
+// out"); "aggressive" tightens to the textbook 1.5x IQR ("mild outlier"),
+// trimming more of the real-world tail - a viewer-chosen trade-off, not a
+// correctness fix (see METHODOLOGY.md's "Outlier filtering" section).
+const OUTLIER_K: Record<string, number> = { light: 3.0, aggressive: 1.5 };
+
+// Only plain per-home averages this makes sense for - not the two
+// %-improvement metrics (too skewed for a symmetric IQR fence; still only
+// hard-bounded at rebuild time - see add_stepcode_columns.py), not
+// HEATEDFLOORAREA/FLOORAREA (already protected by effective_floor_area's
+// own ratio rule), and not step_achieved/elec_ef_default_gj (categorical or
+// fixed-per-province, not a spread to fence).
+const OUTLIER_ELIGIBLE_METRICS = new Set([
+  "calculated_meui", "calculated_tedi", "calculated_ghgi", "ghg_kg",
+  "rounded_ach", "calculated_nlr", "NLA", "EGHDESHTLOSS", "ERSDesCoolLoss",
+  "design_heat_loss_per_area", "design_cool_load_per_area",
+  "ghgs_custom", "ghgi_custom",
+]);
+
+// Live nearest-rank Q1/Q3 of metricExpr over the caller's current filtered
+// scope (where/whereArgs - the same WHERE clause the actual chart query
+// uses, not grouped by year/province/etc.), via the same ROW_NUMBER()/
+// COUNT() OVER() window-function technique as the median path below -
+// written as a nested subquery, not a CTE, since production traffic goes
+// through a read-only proxy that only forwards statements starting with
+// the literal word SELECT. Returns null (meaning: don't filter) when the
+// scope has too few values (<4, same threshold the old rebuild-time
+// version used) or a degenerate zero IQR, rather than risk collapsing the
+// fence down to a single value and filtering out everything else.
+async function computeOutlierFence(
+  client: ReturnType<typeof createClient>,
+  metricExpr: string,
+  metricArgs: (string | number | null)[],
+  where: string,
+  whereArgs: (string | number | null)[],
+  k: number,
+): Promise<{ lo: number; hi: number } | null> {
+  const nullGuard = `(${metricExpr}) IS NOT NULL`;
+  const combinedWhere = where ? `${where} AND ${nullGuard}` : `WHERE ${nullGuard}`;
+  const sql = `
+    SELECT val, rn, cnt FROM (
+      SELECT val,
+             ROW_NUMBER() OVER (ORDER BY val) AS rn,
+             COUNT(*) OVER () AS cnt
+      FROM (
+        SELECT (${metricExpr}) AS val
+        FROM national_homes
+        ${combinedWhere}
+      )
+    )
+    WHERE cnt >= 4 AND (rn = CAST(0.25 * cnt AS INTEGER) + 1 OR rn = CAST(0.75 * cnt AS INTEGER) + 1)
+    ORDER BY rn
+  `;
+  const result = await client.execute({ sql, args: [...metricArgs, ...whereArgs, ...metricArgs] });
+  if (result.rows.length < 2) return null;
+  const q1 = Number(result.rows[0].val);
+  const q3 = Number(result.rows[result.rows.length - 1].val);
+  const iqr = q3 - q1;
+  if (!(iqr > 0)) return null;
+  return { lo: q1 - k * iqr, hi: q3 + k * iqr };
+}
+
 // mode=aggregate fast path. national_homes is 2.4M rows x 222 columns;
 // AVG/MIN/MAX over any column not covered by a covering index forces
 // SQLite to fetch the full wide row for every matching record (measured:
@@ -715,7 +784,10 @@ export default async (req: Request) => {
   const params = new URL(req.url).searchParams;
   const mode = params.get("mode") === "aggregate" ? "aggregate" : "rows";
 
-  let where: string, args: (string | number)[];
+  // Widened to allow null (not just string | number): the outlier-filter
+  // fence below can splice metricArgs - which, for ghgs_custom/ghgi_custom,
+  // may contain a null ef_elec override - into this same array.
+  let where: string, args: (string | number | null)[];
   try {
     ({ where, args } = buildWhere(params));
   } catch (err) {
@@ -742,12 +814,21 @@ export default async (req: Request) => {
         return json({ error: `group_by not allowed: ${groupBy}` }, { status: 400 });
       }
 
+      // The live outlier-filter dropdown (app.js) needs this request's own
+      // raw per-home values to compute and apply its fence - agg_by_year/
+      // agg_by_province/agg_by_category only store already-reduced avg/min/
+      // max, with no way to retroactively exclude rows from them - so it
+      // forces the slow, direct-query path too, same as stat === "median".
+      const outlierFilterParam = params.get("outlier_filter");
+      const outlierK = outlierFilterParam ? OUTLIER_K[outlierFilterParam] : undefined;
+      const outlierActive = outlierK !== undefined && OUTLIER_ELIGIBLE_METRICS.has(metric);
+
       // Unfiltered requests, requests filtered to a single province
       // (app.js's own default view), and/or a year range narrower than the
       // full 2016-2025 span, for a combination one of the summary tables
       // covers, skip the direct query entirely - see tryFastAggregate above.
       const elig = classifyFilters(params);
-      if (stat === "mean" && elig.eligible) {
+      if (stat === "mean" && elig.eligible && !outlierActive) {
         // A schema mismatch between this code and whatever the summary
         // tables actually look like right now (e.g. mid-rebuild, or a
         // column added here but not yet rebuilt into Turso) must not turn
@@ -790,6 +871,22 @@ export default async (req: Request) => {
         metricExpr = `"${metric}"`;
       } else {
         return json({ error: `metric not allowed: ${metric}` }, { status: 400 });
+      }
+
+      // Reassigning the outer where/args here (both declared with `let`
+      // above) means every path below - the mean query's SELECT/WHERE and
+      // the median query's own nullGuard/combinedWhere, which both start
+      // from these two - picks up the fence with no further changes: its
+      // bound args (and metricExpr's own placeholders, needed again since
+      // the fence clause embeds another copy of metricExpr) are prepended
+      // in exactly the left-to-right order they appear in the SQL text.
+      if (outlierActive) {
+        const fence = await computeOutlierFence(client, metricExpr, metricArgs, where, args, outlierK!);
+        if (fence) {
+          const fenceClause = `(${metricExpr}) BETWEEN ? AND ?`;
+          where = where ? `${where} AND ${fenceClause}` : `WHERE ${fenceClause}`;
+          args = [...args, ...metricArgs, fence.lo, fence.hi];
+        }
       }
 
       const selectGroup = groupBy ? `${groupBySql(groupBy)} AS group_value,` : "";

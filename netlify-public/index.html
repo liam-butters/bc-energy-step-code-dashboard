@@ -89,9 +89,17 @@
     <input type="checkbox" id="collapseYearsFilter" aria-label="Collapse years, show total">
     Collapse years (show total)
   </label>
+  <label>Outlier filter
+    <select id="outlierFilter" aria-label="Outlier filter">
+      <option value="">Off</option>
+      <option value="light">Light</option>
+      <option value="aggressive">Aggressive</option>
+    </select>
+  </label>
   <button class="reset-btn" id="resetFilters" type="button">Reset filters</button>
 </div>
 <p class="stat-hint" id="statHint" hidden>Median can take a few seconds longer to load than Mean.</p>
+<p class="stat-hint" id="outlierFilterHint" hidden>Outlier filter: statistically unusual values for MEUI, TEDI, GHGs, airtightness, NLA/NLR and design heat loss/cooling load are excluded, computed from your current filters - may take a few seconds longer to load.</p>
 
 <nav class="tabs" id="tabNav">
   <button class="tab-btn active" data-tab="overview">Overview</button>
