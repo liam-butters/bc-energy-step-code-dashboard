@@ -615,14 +615,22 @@
       wrapTextLines._measurer = measurer;
     }
     measurer.style.fontSize = fontSize;
-    var words = String(text).split(' ');
-    var lines = [], current = words[0] || '';
-    for (var i = 1; i < words.length; i++) {
-      measurer.textContent = current + ' ' + words[i];
-      if (measurer.getComputedTextLength() <= maxWidth) { current += ' ' + words[i]; }
-      else { lines.push(current); current = words[i]; }
-    }
-    lines.push(current);
+    // '\n' is a forced break (e.g. province name vs. its emissions-factor
+    // annotation - see renderComparisons) - each segment it separates is
+    // then word-wrapped independently by the usual greedy width check, so a
+    // forced break never gets merged back onto the same line as its
+    // neighbour even when both would otherwise fit.
+    var lines = [];
+    String(text).split('\n').forEach(function (segment) {
+      var words = segment.split(' ');
+      var current = words[0] || '';
+      for (var i = 1; i < words.length; i++) {
+        measurer.textContent = current + ' ' + words[i];
+        if (measurer.getComputedTextLength() <= maxWidth) { current += ' ' + words[i]; }
+        else { lines.push(current); current = words[i]; }
+      }
+      lines.push(current);
+    });
     return lines;
   }
 
@@ -1000,7 +1008,7 @@
         var efByCode = {}; efRows.forEach(function (er) { efByCode[er.province] = er.avg; });
         rows = rows.map(function (row) {
           var ef = efByCode[row.province];
-          return ef == null ? row : Object.assign({}, row, { label: row.label + ' (' + fmt1(ef) + ' kg CO2e/GJ elec.)' });
+          return ef == null ? row : Object.assign({}, row, { label: row.label + '\n(' + fmt1(ef) + ' kg CO2e/GJ elec.)' });
         });
       }
       drawHBars(box1, rows, { valueFmt: metric.fmt, label: 'Province comparison: ' + metric.label });

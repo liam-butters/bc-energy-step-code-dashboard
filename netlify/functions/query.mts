@@ -244,21 +244,22 @@ function buildCustomGhgExpr(params: URLSearchParams, perArea: boolean) {
   const args: (number | null)[] = [elecOverride, ef.gas, ef.propane, ef.oil];
   let expr = `("energy_elec_gj" * COALESCE(?, "elec_ef_default_gj") + "energy_gas_gj" * ? + "energy_propane_gj" * ? + "energy_oil_gj" * ?)`;
   if (perArea) {
-    expr = `(${expr} / NULLIF(COALESCE(NULLIF("HEATEDFLOORAREA", 0), NULLIF("FLOORAREA", 0)), 0))`;
+    expr = `(${expr} / NULLIF("effective_floor_area", 0))`;
   }
   return { expr, args };
 }
 
-// Divides a raw column by heated floor area (falling back to FLOORAREA
-// where heated floor area isn't recorded) - the same fallback
-// buildCustomGhgExpr's perArea branch uses for GHG intensity. No
-// precomputed column holds this for EGHDESHTLOSS/ERSDesCoolLoss (unlike
+// Divides a raw column by effective_floor_area - HEATEDFLOORAREA, falling
+// back to FLOORAREA when HEATEDFLOORAREA is below EFFECTIVE_FLOOR_AREA_MIN
+// (a missing-data sentinel, not a real home - see add_stepcode_columns.py),
+// precomputed once per row rather than recomputed per query. No precomputed
+// *numerator* column holds this for EGHDESHTLOSS/ERSDesCoolLoss (unlike
 // calculated_ghgi for GHGs), so design_heat_loss_per_area/
 // design_cool_load_per_area are computed here at query time instead -
 // matching the BC-only dashboard's own per-floor-area design heat
 // loss/gain charts and column names.
 function perAreaExpr(column: string): string {
-  return `("${column}" / NULLIF(COALESCE(NULLIF("HEATEDFLOORAREA", 0), NULLIF("FLOORAREA", 0)), 0))`;
+  return `("${column}" / NULLIF("effective_floor_area", 0))`;
 }
 const PER_AREA_METRICS: Record<string, string> = {
   design_heat_loss_per_area: "EGHDESHTLOSS",
@@ -775,6 +776,16 @@ export default async (req: Request) => {
         metricArgs = built.args;
       } else if (PER_AREA_METRICS[metric]) {
         metricExpr = perAreaExpr(PER_AREA_METRICS[metric]);
+      } else if (metric === "HEATEDFLOORAREA") {
+        // The "Heated Floor Area" chart's own display metric - average/min/
+        // max effective_floor_area (see add_stepcode_columns.py), not the
+        // raw column, so the ~310k rows whose HEATEDFLOORAREA is a
+        // missing-data sentinel don't drag this chart's average down. Most
+        // metric=HEATEDFLOORAREA requests never reach this line at all -
+        // they're answered by tryFastAggregate's precomputed summary tables
+        // instead, which source the same effective_floor_area column (see
+        // build_summary_tables.py) - this is only the slow-path fallback.
+        metricExpr = `"effective_floor_area"`;
       } else if (ALLOWED_METRICS.has(metric)) {
         metricExpr = `"${metric}"`;
       } else {

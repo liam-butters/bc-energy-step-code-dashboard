@@ -18,6 +18,49 @@ homes in any province for comparison purposes, but the Step Code itself is a BC
 building-code requirement — a step number for a home outside BC describes how
 it *would* compare under BC's thresholds, not a code it was actually built to.
 
+## Heated floor area (`effective_floor_area`)
+
+Every per-area calculation below (GHG intensity, TEDI, MEUI, design heat
+loss/gain per area) and the "Heated Floor Area" chart itself use a single
+derived column, `effective_floor_area`, instead of reading `HEATEDFLOORAREA`
+directly:
+
+- `HEATEDFLOORAREA` when it is **≥ 10 m²**
+- otherwise `FLOORAREA`
+- `null` if neither is ≥ 10 m² (not observed in any row as of the most
+  recent rebuild)
+
+**Why 10 m²:** no real home is smaller than that, so a `HEATEDFLOORAREA`
+below it is a missing/blank-field sentinel, not real data. As of the
+2026-12-22 outlier review, 309,784 rows (12.6% of the dataset, concentrated
+in QC and ON) had `HEATEDFLOORAREA` below 10 m² — 309,782 of them exactly 0,
+the other two at 0.2 and 1.8 m². Real values resume immediately above the
+threshold with a smooth, continuous distribution (10.2, 10.4, 11.0, 11.6,
+11.9, 12.4, 12.9, 13.4, 14.1 m², ...) consistent with legal minimum
+secondary-suite sizes — 10 m² sits in the gap between "obviously not a home"
+and "plausible tiny dwelling." Every one of the 309,784 affected rows has a
+usable `FLOORAREA` ≥ 10 m², so the fallback always succeeds against this
+dataset.
+
+Before this fix, several charts read `HEATEDFLOORAREA` (or a per-query
+`COALESCE(NULLIF(HEATEDFLOORAREA,0), NULLIF(FLOORAREA,0))` expression that
+only caught the exact-0 case) directly — most visibly, the "Heated Floor
+Area" chart's own average was dragged down by the ~310k sentinel rows.
+`effective_floor_area` is computed once per row in `add_stepcode_columns.py`
+and reused everywhere a floor-area denominator or display value is needed,
+so there's one definition instead of several slightly different ad hoc
+fallbacks.
+
+**Not used for the Step Code's own official threshold/bucket logic** — the
+Emissions Level per-area test, the TEDI ≥ 210 m² adjustment, the MEUI step
+lookup's floor-area band, the MEUI-%-improvement step thresholds, and
+`tedi_size_bucket` all keep their original fallback (exact 0, or no fallback
+at all, matching specific verified-against-curated-workbook edge cases).
+Those are regulatory calculations replicated byte-for-byte against the
+curated BC Step Code workbook, not dashboard chart averages, so changing
+their threshold risks diverging from the official methodology they're meant
+to reproduce.
+
 ## Fuel & equipment classification
 
 **Has gas? (`has_gas`)** — "Yes" if any of the home's primary furnace fuel,
@@ -63,8 +106,8 @@ measurements gives the home credit for the highest step.
 ## TEDI (Thermal Energy Demand Intensity)
 
 **Calculated TEDI (`calc_tedi`)** — auxiliary (space-conditioning) energy
-converted to kWh/m²/yr, divided by heated floor area (or floor area if heated
-floor area isn't available).
+converted to kWh/m²/yr, divided by `effective_floor_area` (see "Heated floor
+area" above).
 
 **TEDI % improvement (`calc_tedi_pct_imp`)** — the home's total design heat
 loss compared to a CSA F280 reference house's, as a fraction improved.
@@ -79,7 +122,7 @@ higher step.
 
 **Calculated MEUI (`calculated_meui`)** — total energy consumption (minus a
 per-unit baseline for multi-unit buildings) converted to kWh/m²/yr and divided
-by floor area.
+by `effective_floor_area` (see "Heated floor area" above).
 
 **MEUI % improvement (`calculated_meui_pct_improvement`)** — the home's total
 energy consumption compared to its CSA F280 reference house, as a percentage
@@ -130,10 +173,10 @@ Code, every other province/territory uses Canada's National Inventory
 Report/ECCC grid-intensity figures) to the home's raw electricity energy, with
 no baseline subtraction and no dependence on building type or number of
 dwelling units — a plain energy-to-GHG conversion. `calculated_ghgi` is this
-same GHGs figure divided by heated floor area (falling back to floor area
-where heated floor area isn't recorded). Named `calculated_ghgi` rather than
-`ghgi` so it never collides with NRCan's own raw `GHGI` column from the open
-data (SQLite matches column names case-insensitively).
+same GHGs figure divided by `effective_floor_area` (see "Heated floor area"
+above). Named `calculated_ghgi` rather than `ghgi` so it never collides with
+NRCan's own raw `GHGI` column from the open data (SQLite matches column
+names case-insensitively).
 
 **Custom emissions factors** — each home's per-fuel energy use (electricity,
 natural gas, propane, oil, each already converted to GJ) is stored as its own
@@ -182,14 +225,6 @@ A few metrics the BC-only dashboard showed are **not yet available** in the
 national dashboard, because the underlying column either doesn't exist in
 `national.db` yet or isn't exposed through the query API yet:
 
-- Design heat loss / heat gain (and per-floor-area versions) — the raw
-  HOT2000 fields these need were never pulled into `national.db`.
-- Water heating fuel/type, by year — `PDHWFUEL`/`PDHWTYPE`/`SDHWFUEL`/
-  `SDHWTYPE` are retained as raw columns in `national.db` (see
-  `build_national.py`), but there's no derived water-heater category/chart
-  built on them yet, unlike the furnace-fuel-based fields above. The BC-only
-  dashboard's Water heating tab (see its own `extract_data.py`) has a worked
-  example of the fuel/tank-vs-tankless grouping this would use.
 - "Limiting parameter" (which of airtightness/MEUI/TEDI is holding a home
   back) — this needs per-home computation across three columns at once, which
   the current aggregate query API can't do in a single call; it would need a

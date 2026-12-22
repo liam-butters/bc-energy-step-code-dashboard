@@ -45,8 +45,15 @@ ALL = '__ALL__'
 
 # raw national_homes column -> suffix used in agg_by_year's avg_/min_/max_
 # column names. Must match YEAR_METRIC_COLS in netlify/functions/query.mts.
+# Floor area sources 'effective_floor_area' (add_stepcode_columns.py), not
+# the raw HEATEDFLOORAREA column, so the "Heated Floor Area" chart's own
+# average isn't dragged down by the ~310k rows (12.6% of the dataset) where
+# HEATEDFLOORAREA is a missing-data sentinel (0, or a handful of data-entry
+# slips below 10 m2) - see EFFECTIVE_FLOOR_AREA_MIN in that file. The suffix
+# name ('heatedfloorarea') stays unchanged since query.mts's YEAR_METRIC_COLS
+# only cares about the summary column name, not what fed it.
 YEAR_METRICS = [
-    ('HEATEDFLOORAREA', 'heatedfloorarea'),
+    ('effective_floor_area', 'heatedfloorarea'),
     ('rounded_ach', 'rounded_ach'),
     ('NLA', 'nla'),
     ('calculated_nlr', 'calculated_nlr'),
@@ -67,7 +74,8 @@ PROVINCE_METRICS = [
     ('calculated_meui', 'calculated_meui'),
     ('calculated_tedi', 'calculated_tedi'),
     ('rounded_ach', 'rounded_ach'),
-    ('HEATEDFLOORAREA', 'heatedfloorarea'),
+    # See the comment on YEAR_METRICS above - same effective-floor-area fix.
+    ('effective_floor_area', 'heatedfloorarea'),
     ('step_achieved', 'step_achieved'),
 ]
 
@@ -191,7 +199,7 @@ def main():
     for dim in CATEGORY_DIMS:
         conn.execute(f'''
             INSERT INTO tmp_cat_flat
-            SELECT '{dim}', {dim}, year_built, year_entry, PROVINCE, eval_type, HEATEDFLOORAREA
+            SELECT '{dim}', {dim}, year_built, year_entry, PROVINCE, eval_type, effective_floor_area
             FROM national_homes
             WHERE {dim} IS NOT NULL AND PROVINCE IS NOT NULL AND PROVINCE != ''
         ''')

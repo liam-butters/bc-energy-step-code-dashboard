@@ -306,6 +306,50 @@ def _s(v):
     return v.strip().lower() if isinstance(v, str) else None
 
 
+# No real home has a heated floor area below this - confirmed against the
+# full dataset (outlier review, 2026-12-22): of the 309,784 rows below 10 m2,
+# 309,782 are exactly 0 (a missing/blank-field sentinel, concentrated in
+# QC/ON) and the remaining two are 0.2 and 1.8 m2 (clear data-entry slips).
+# Real values resume immediately above the threshold with a smooth,
+# continuous distribution (10.2, 10.4, 11.0, 11.6, 11.9, 12.4, 12.9, 13.4,
+# 14.1 m2, ...), consistent with legal minimum secondary-suite sizes - so 10
+# sits in the gap between "obviously not a home" and "plausible tiny
+# dwelling." Every one of the 309,784 affected rows has a usable
+# FLOORAREA >= 10 (confirmed: zero rows have both HEATEDFLOORAREA < 10 AND
+# FLOORAREA < 10), so EFFECTIVE_FLOOR_AREA never actually needs to fall
+# through to None against this dataset - that branch exists only as a safety
+# net for a future rebuild where it might.
+EFFECTIVE_FLOOR_AREA_MIN = 10.0
+
+
+def effective_floor_area(heated_floor_area, floor_area):
+    """The single floor-area value every per-area calculation and the
+    "Heated Floor Area" chart itself should use - HEATEDFLOORAREA when it's
+    at least EFFECTIVE_FLOOR_AREA_MIN, else FLOORAREA, else None. This
+    replaces several slightly different ad hoc "heated_floor_area if
+    heated_floor_area else floor_area" truthy-check fallbacks that only
+    caught the exact-0 case (see calculated_ghgi/calculated_tedi/
+    calculated_meui below, and perAreaExpr/buildCustomGhgExpr in
+    query.mts) with one threshold applied everywhere a floor area denominator
+    or display value is needed for dashboard aggregates/charts.
+
+    Deliberately NOT used for the BC Energy Step Code's own official
+    threshold/bucket logic (el_based_on_ghgs_per_area's zero-vs-infinity
+    behaviour, tedi_max's >=210 m2 adjustment, the MEUI step lookup's
+    floor_area_grouping, meui_pct_improvement_step_achieved's use_floor_area,
+    tedi_size_bucket) - those are verified byte-for-byte against the curated
+    workbook's own edge-case behaviour (including specific EVALUATIONSID
+    cases cited elsewhere in this file) and are a different kind of thing
+    from a dashboard chart's average: changing their fallback threshold
+    would risk diverging from the official methodology they replicate.
+    """
+    if heated_floor_area is not None and heated_floor_area >= EFFECTIVE_FLOOR_AREA_MIN:
+        return heated_floor_area
+    if floor_area is not None and floor_area >= EFFECTIVE_FLOOR_AREA_MIN:
+        return floor_area
+    return None
+
+
 def compute_fields(r, hdd, climate_zone, meui_helper):
     """r is a dict of raw column values for one home. Mirrors Section1.m exactly."""
     out = {}
@@ -519,12 +563,14 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
 
     aux_energy = _num(r.get('AUXENERGY'))
     floor_area = _num(r.get('FLOORAREA'))
+    eff_floor_area = effective_floor_area(heated_floor_area, floor_area)
+    out['effective_floor_area'] = eff_floor_area
 
     # GHG intensity: ghgs_nrcan (the building-type-agnostic GHGs figure, NOT
     # ghgs_stepcode - this metric shouldn't depend on BUILDINGTYPE/
-    # NUMDWELLINGUNITS) divided by heated floor area; older evaluations that
-    # lack HEATEDFLOORAREA fall back to FLOORAREA instead (same fallback
-    # pattern as calculated_tedi below).
+    # NUMDWELLINGUNITS) divided by effective floor area (see
+    # effective_floor_area above - HEATEDFLOORAREA, falling back to
+    # FLOORAREA when HEATEDFLOORAREA is a missing-data sentinel).
     # Named "calculated_ghgi", not "ghgi" - NRCan's own raw data already has
     # a column called GHGI (HOT2000's own GHG-intensity figure, from the
     # open-data CSVs, kept verbatim in KEPT_COLUMNS in build_national.py).
@@ -538,15 +584,14 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
     # required restoring NRCan's original GHGI values from the raw yearly
     # CSVs afterward.) Never reuse a name from KEPT_COLUMNS
     # (build_national.py) here, case-insensitively.
-    ghgi_denom_area = heated_floor_area if heated_floor_area else floor_area
-    out['calculated_ghgi'] = _round(ghgs_nrcan / ghgi_denom_area, 3) if ghgs_nrcan is not None and ghgi_denom_area else None
+    out['calculated_ghgi'] = _round(ghgs_nrcan / eff_floor_area, 3) if ghgs_nrcan is not None and eff_floor_area else None
 
     calculated_tedi = None
     if aux_energy is not None:
         if aux_energy == 0:
             calculated_tedi = None
         else:
-            denom_area = heated_floor_area if heated_floor_area else floor_area
+            denom_area = eff_floor_area
             if denom_area:
                 calculated_tedi = _round((aux_energy / 1000) / denom_area * 277.7777778, 2)
                 # A real home always has some thermal energy demand - a
@@ -646,7 +691,7 @@ def compute_fields(r, hdd, climate_zone, meui_helper):
 
     egh_fcon_total = _num(r.get('EGHFCONTOTAL'))
     common_elec = _num(r.get('COMMONSPACEELECCONS')) or 0
-    denom_floor = heated_floor_area if heated_floor_area else floor_area
+    denom_floor = eff_floor_area
     calculated_meui = None
     if egh_fcon_total is not None and denom_floor:
         baseline_meui = 25.6225 if is_house else (15.3472 * num_dwelling_units + common_elec)
@@ -770,6 +815,9 @@ NEW_COLUMNS = {
     'calculated_meui': 'REAL', 'meui_step_achieved': 'REAL', 'calculated_meui_pct_improvement': 'REAL',
     'meui_pct_improvement_step_achieved': 'REAL', 'overall_meui_achieved': 'REAL', 'step_achieved': 'REAL',
     'tedi_size_bucket': 'TEXT', 'regional_district': 'TEXT',
+    # See effective_floor_area() above - the single floor-area value every
+    # per-area display metric and the "Heated Floor Area" chart itself use.
+    'effective_floor_area': 'REAL',
 }
 
 RAW_INPUT_COLUMNS = [
