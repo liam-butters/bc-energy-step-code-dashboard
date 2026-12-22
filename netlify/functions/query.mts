@@ -181,6 +181,11 @@ const ALLOWED_METRICS = new Set([
   "rounded_ach", "calculated_nlr", "NLA", "calculated_meui_pct_improvement",
   "calculated_tedi_pct_imp", "step_achieved", "HEATEDFLOORAREA", "FLOORAREA",
   "EGHDESHTLOSS", "ERSDesCoolLoss",
+  // GJ, converted from EGHFCONELEC (kWh) - see add_stepcode_columns.py.
+  // Overview tab's "Avg. electricity use by year" chart converts back to
+  // kWh/yr client-side (app.js), same convention as every other raw-unit
+  // metric here (floor area, design heat loss/gain).
+  "energy_elec_gj",
   // One fixed value per province (see PROV_ELEC_EF_GJ, add_stepcode_columns.py) -
   // queried grouped by PROVINCE so the Comparisons tab's GHG chart can show
   // each province's own electricity emissions factor next to its bar.
@@ -266,6 +271,26 @@ const PER_AREA_METRICS: Record<string, string> = {
   design_cool_load_per_area: "ERSDesCoolLoss",
 };
 
+// Heating & Cooling tab's "Fireplaces by year" chart - 0/1 indicators (avg *
+// n = count of homes with at least one, per fetchAvgByYear's own n) rather
+// than stored columns, since SUPPHTGTYPE1/2 (raw, already in national_homes)
+// are enough to classify them live. Matched by prefix, not exact string, to
+// cover both spacing variants seen in the raw data for the same real type
+// ("Fireplace with spark ignit.(sealed)" vs "...ignit. (sealed)"). No
+// electric-fireplace indicator: cross-tabulating every SUPPHTGTYPE1/2 value
+// containing "fireplace" against its own SUPPHTGFUEL1/2 found only Wood/
+// Mixed Wood/Hardwood/Softwood/Wood Pellets or Natural Gas/Propane - HOT2000
+// doesn't record electric fireplaces as a distinct equipment type (an
+// electric fireplace would be indistinguishable from any other electric
+// space heater here), so that series is left off rather than shown as a
+// false zero.
+const FIREPLACE_METRICS: Record<string, string> = {
+  has_wood_fireplace:
+    `(CASE WHEN "SUPPHTGTYPE1" LIKE 'Wood fireplace%' OR "SUPPHTGTYPE2" LIKE 'Wood fireplace%' THEN 1 ELSE 0 END)`,
+  has_gas_fireplace:
+    `(CASE WHEN "SUPPHTGTYPE1" LIKE 'Fireplace with%' OR "SUPPHTGTYPE2" LIKE 'Fireplace with%' THEN 1 ELSE 0 END)`,
+};
+
 // "Outlier filter" dropdown (app.js, global - applies to every chart's
 // metric at once, on top of whatever other filters are already active).
 // Replaces a permanent, nationwide-only Tukey fence that used to be baked
@@ -289,7 +314,7 @@ const OUTLIER_ELIGIBLE_METRICS = new Set([
   "calculated_meui", "calculated_tedi", "calculated_ghgi", "ghg_kg",
   "rounded_ach", "calculated_nlr", "NLA", "EGHDESHTLOSS", "ERSDesCoolLoss",
   "design_heat_loss_per_area", "design_cool_load_per_area",
-  "ghgs_custom", "ghgi_custom",
+  "ghgs_custom", "ghgi_custom", "energy_elec_gj",
 ]);
 
 // Live nearest-rank Q1/Q3 of metricExpr over the caller's current filtered
@@ -857,6 +882,8 @@ export default async (req: Request) => {
         metricArgs = built.args;
       } else if (PER_AREA_METRICS[metric]) {
         metricExpr = perAreaExpr(PER_AREA_METRICS[metric]);
+      } else if (FIREPLACE_METRICS[metric]) {
+        metricExpr = FIREPLACE_METRICS[metric];
       } else if (metric === "HEATEDFLOORAREA") {
         // The "Heated Floor Area" chart's own display metric - average/min/
         // max effective_floor_area (see add_stepcode_columns.py), not the

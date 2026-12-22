@@ -19,6 +19,7 @@
   // Matches the BC-only dashboard's own FUEL_SPLIT_COLORS, for the two
   // Emissions-tab charts split into all-electric vs. has-gas homes.
   var FUEL_SPLIT_COLORS = { electric: '#2f7d6b', gas: '#c76b4a' };
+  var FIREPLACE_COLORS = { wood: '#8a5a2e', gas: '#4a7fc7' };
 
   // Steps 3-5's ACH50 airtightness targets (BC Energy Step Code, Part 9).
   // Steps 1-2 have no line drawn (Step 1 has no airtightness target; the
@@ -29,6 +30,10 @@
   // Step Code" metric - see add_stepcode_columns.py.
   var SQFT_PER_SQM = 10.7639;
   var BTUH_PER_WATT = 3.412142;
+  // energy_elec_gj is EGHFCONELEC (NRCan's raw field, kWh) converted to GJ
+  // at 0.0036 GJ/kWh exact (see add_stepcode_columns.py) - undone here for
+  // display, since kWh/yr is the familiar unit for "electricity use", not GJ.
+  var GJ_TO_KWH = 1 / 0.0036;
 
   var ACH_STEP_THRESHOLDS = [
     { value: 2.5, label: 'Step 3' },
@@ -231,6 +236,22 @@
       var byYear = {};
       results[0].forEach(function (r) { byYear[r.year] = Object.assign(byYear[r.year] || { year: r.year }, { electric: r.avg, electricMin: r.min, electricMax: r.max, electricN: r.n }); });
       results[1].forEach(function (r) { byYear[r.year] = Object.assign(byYear[r.year] || { year: r.year }, { gas: r.avg, gasMin: r.min, gasMax: r.max, gasN: r.n }); });
+      return Object.keys(byYear).map(function (k) { return byYear[k]; })
+        .sort(function (a, b) { return a.year === 'all' ? -1 : b.year === 'all' ? 1 : a.year - b.year; });
+    });
+  }
+
+  // has_wood_fireplace/has_gas_fireplace (query.mts) are 0/1-per-home
+  // indicators, not real metrics - fetchAvgByYear's own "avg" is the FRACTION
+  // of homes with one, so avg * n (n is the same total matching homes either
+  // call returns, since neither adds a category filter) recovers the actual
+  // count - what the Heating & cooling tab's fireplace chart wants to plot
+  // ("how many homes"), not a share of 1.
+  function fetchFireplaceCountsByYear(filters) {
+    return Promise.all([fetchAvgByYear('has_wood_fireplace', filters), fetchAvgByYear('has_gas_fireplace', filters)]).then(function (results) {
+      var byYear = {};
+      results[0].forEach(function (r) { byYear[r.year] = Object.assign(byYear[r.year] || { year: r.year }, { wood: r.avg != null ? Math.round(r.avg * r.n) : null, woodN: r.n }); });
+      results[1].forEach(function (r) { byYear[r.year] = Object.assign(byYear[r.year] || { year: r.year }, { gas: r.avg != null ? Math.round(r.avg * r.n) : null, gasN: r.n }); });
       return Object.keys(byYear).map(function (k) { return byYear[k]; })
         .sort(function (a, b) { return a.year === 'all' ? -1 : b.year === 'all' ? 1 : a.year - b.year; });
     });
@@ -801,6 +822,14 @@
       drawAvgByYearBars(box7, rows, { key: 'avg', valueFmt: fmt1, unit: 'BTU/h/ft²', label: 'Avg design heat gain per floor area by year' });
       renderRangeNote(box7, overallRange(rows, ['min'], ['max']), fmt1);
     });
+    // energy_elec_gj (GJ, from EGHFCONELEC) converted to kWh/yr here, same
+    // client-side-conversion convention as every other chart above.
+    var box8 = document.getElementById('chartElecUseAvg'); loadingState(box8);
+    fetchAvgByYear('energy_elec_gj', filters).then(function (rows) {
+      rows.forEach(function (r) { if (r.avg != null) r.avg = r.avg * GJ_TO_KWH; if (r.min != null) r.min = r.min * GJ_TO_KWH; if (r.max != null) r.max = r.max * GJ_TO_KWH; });
+      drawAvgByYearBars(box8, rows, { key: 'avg', valueFmt: fmt0, unit: 'kWh/yr', label: 'Avg electricity use by year' });
+      renderRangeNote(box8, overallRange(rows, ['min'], ['max']), fmt0);
+    });
   }
 
   function renderAirtightness() {
@@ -984,6 +1013,14 @@
     loadingState(document.getElementById('chartHeatingFuel'));
     fetchCategoryByYear('primary_space_heating_fuel', filters).then(function (b) {
       drawStackedBars100(document.getElementById('chartHeatingFuel'), b, { label: 'Primary heating fuel by year' });
+    });
+    var box5 = document.getElementById('chartFireplacesByYear'); loadingState(box5);
+    fetchFireplaceCountsByYear(filters).then(function (rows) {
+      var series = [
+        { key: 'wood', nKey: 'woodN', label: 'Wood-burning', color: FIREPLACE_COLORS.wood },
+        { key: 'gas', nKey: 'gasN', label: 'Gas/propane', color: FIREPLACE_COLORS.gas }
+      ];
+      drawFuelSplitByYearBars(box5, rows, { valueFmt: fmt0, unit: 'homes', series: series, label: 'Homes with a fireplace by year' });
     });
   }
 
